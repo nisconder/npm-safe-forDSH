@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
   <title id="title">npm-safe for DeepSeek Harness banner</title>
-  <desc id="desc">Banner for the npm-safe-forDSH plugin: check before your agent installs. 14 agent tools, 29 security rules, integrity-verified deep scans, local SQLite cache.</desc>
+  <desc id="desc">Banner for the npm-safe-forDSH plugin: check before your agent installs. 14 agent tools, 30 security rules, integrity-verified deep scans, local SQLite cache.</desc>
   <defs>
     <style>
       .sans { font-family: "IBM Plex Sans", "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
@@ -20,7 +20,7 @@
     <rect x="60" y="188" width="176" height="36" rx="18" fill="#eef4fd" stroke="#bcd3f2"/>
     <text x="148" y="211" text-anchor="middle" fill="#1d4f91">14 agent tools</text>
     <rect x="250" y="188" width="196" height="36" rx="18" fill="#e9f7f0" stroke="#bfe3d2"/>
-    <text x="348" y="211" text-anchor="middle" fill="#0f7a4d">29 security rules</text>
+    <text x="348" y="211" text-anchor="middle" fill="#0f7a4d">30 security rules</text>
     <rect x="460" y="188" width="216" height="36" rx="18" fill="#fdf3e6" stroke="#ecd4ae"/>
     <text x="568" y="211" text-anchor="middle" fill="#96660f">integrity-verified deep scan</text>
     <rect x="690" y="188" width="186" height="36" rx="18" fill="#f3eefd" stroke="#d8c9f2"/>

@@ -1,7 +1,7 @@
 packages:
   - packages/*
 overrides:
-  '@npm-safe/core': file:vendor/npm-safe-core-2.0.3.tgz
+  '@npm-safe/core': file:vendor/npm-safe-core-2.0.4.tgz
   # Dev-only: vitest 4.x pulls vite 7.3.6 and source-map-js 1.2.1 which have
   # launch-editor command-execution and DoS advisories. Force patched lines.
   vite: 7.3.8

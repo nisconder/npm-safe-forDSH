@@ -8,7 +8,7 @@
 
 A [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness) plugin exposing the shared [`@npm-safe/core`](https://www.npmjs.com/package/@npm-safe/core) scanner through a small compatibility facade and 14 tools.
 
-Release `2.0.3` uses `@npm-safe/core-dsh@2.0.3` and the pinned shared `@npm-safe/core@2.0.3` scanner.
+Release `2.0.4` uses `@npm-safe/core-dsh@2.0.4` and the pinned shared `@npm-safe/core@2.0.4` scanner.
 
 Agents can call these tools before an installation decision. The plugin does
 not intercept shell commands or enforce a mandatory block on npm, pnpm, yarn,
@@ -145,7 +145,7 @@ The shared engine owns version selection, scanning, cache validity, lockfile
 traversal, failure policy, and cancellation. The facade only preserves the
 DSH search options form and formats CI reports. The engine provides:
 
-- **10 metadata rules plus 19 deep-content rules** for archive integrity, unsafe paths, remote shell execution, obfuscation, process execution, secrets, and binaries
+- **10 metadata rules plus 20 deep-content rules** for archive integrity, unsafe paths, remote shell execution, obfuscation, process execution, secrets, and binaries
 - **SQLite-backed caching** with TTL-based staleness (default 1 hour)
 - **TokenBucket rate limiter** (5 tokens/s, 10 burst) to prevent registry throttling
 - **Typed API** for programmatic use

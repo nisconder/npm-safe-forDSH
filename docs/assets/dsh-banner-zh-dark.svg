@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
   <title id="title">npm-safe for DeepSeek Harness 横幅</title>
-  <desc id="desc">npm-safe-forDSH 插件横幅：先检查，再让智能体安装。14 个智能体工具、29 项安全规则、完整性验证深度扫描、本地 SQLite 缓存。</desc>
+  <desc id="desc">npm-safe-forDSH 插件横幅：先检查，再让智能体安装。14 个智能体工具、30 项安全规则、完整性验证深度扫描、本地 SQLite 缓存。</desc>
   <defs>
     <style>
       .sans { font-family: "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", "Segoe UI", sans-serif; }
@@ -20,7 +20,7 @@
     <rect x="60" y="188" width="176" height="36" rx="18" fill="#101820" stroke="#2b3a4a"/>
     <text x="148" y="211" text-anchor="middle" fill="#6ea8fe">14 个智能体工具</text>
     <rect x="250" y="188" width="196" height="36" rx="18" fill="#12251d" stroke="#3f8f6f"/>
-    <text x="348" y="211" text-anchor="middle" fill="#5ec99d">29 项安全规则</text>
+    <text x="348" y="211" text-anchor="middle" fill="#5ec99d">30 项安全规则</text>
     <rect x="460" y="188" width="216" height="36" rx="18" fill="#241d12" stroke="#8a6a3a"/>
     <text x="568" y="211" text-anchor="middle" fill="#f0b46a">完整性验证深度扫描</text>
     <rect x="690" y="188" width="186" height="36" rx="18" fill="#1c1626" stroke="#5d4a86"/>

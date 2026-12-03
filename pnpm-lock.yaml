@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@npm-safe/core': file:vendor/npm-safe-core-2.0.3.tgz
+  '@npm-safe/core': file:vendor/npm-safe-core-2.0.4.tgz
   vite: 7.3.8
   source-map-js: ^1.2.2
 
@@ -20,8 +20,8 @@ importers:
   packages/core:
     dependencies:
       '@npm-safe/core':
-        specifier: file:../../vendor/npm-safe-core-2.0.3.tgz
-        version: file:vendor/npm-safe-core-2.0.3.tgz
+        specifier: file:../../vendor/npm-safe-core-2.0.4.tgz
+        version: file:vendor/npm-safe-core-2.0.4.tgz
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -568,9 +568,9 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@npm-safe/core@file:vendor/npm-safe-core-2.0.3.tgz':
-    resolution: {integrity: sha512-OKHreqaojicJhKupOS4ZoWfLvnbOznmA5aU1IULHI0Ldg7qpvEEMmw2B4EpWbW2nLhxGM8JG5zPKTJ8VPlsrpg==, tarball: file:vendor/npm-safe-core-2.0.3.tgz}
-    version: 2.0.3
+  '@npm-safe/core@file:vendor/npm-safe-core-2.0.4.tgz':
+    resolution: {integrity: sha512-fF9B8nlhkT9tRjMGeKO/eKHh+KD/oic7X7IQgkHw6bAy+hJxvYLmH0xdx4k9L9R0sJC1iwHGv9mggcg+aPLMZA==, tarball: file:vendor/npm-safe-core-2.0.4.tgz}
+    version: 2.0.4
     engines: {node: '>=20.12.0'}
     hasBin: true
 
@@ -1522,7 +1522,7 @@ snapshots:
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
 
-  '@npm-safe/core@file:vendor/npm-safe-core-2.0.3.tgz':
+  '@npm-safe/core@file:vendor/npm-safe-core-2.0.4.tgz':
     dependencies:
       '@clack/prompts': 1.7.0
       better-sqlite3: 12.11.1

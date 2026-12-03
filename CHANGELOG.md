@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.4 - 2026-12-04
+
+- Pin the facade to `@npm-safe/core@2.0.4`. DeepSeek Flash source reviews
+  default to 65,536 output tokens and a five-minute timeout per request.
+  Previously configured numeric limits remain in effect. The shared CLI's
+  `npm-safe llm reset-limits` command restores model defaults for DSH too.
+- Deep package checks inherit the additional concealed process-import rule and
+  the shared scanner's environment-flow, dynamic-code and private-key fixes.
+
 ## 2.0.3 - 2026-12-03
 
 - Pin the DSH facade to `@npm-safe/core@2.0.3`. Deep scans now report install hooks that start a detached bundled worker or enable an embedded program as a systemd user service. Both findings have High severity by default.

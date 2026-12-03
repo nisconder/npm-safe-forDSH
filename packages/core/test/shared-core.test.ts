@@ -144,6 +144,37 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
     expect(report.packages[0].findingCount).toBeGreaterThan(0)
   })
 
+  it('sends the shared DeepSeek Flash source budget on an actual deep check', async () => {
+    const packument = metadata()
+    const manifest = { ...packument.versions['1.0.0'], main: 'index.js' }
+    const packageDir = join(dir, 'package')
+    await mkdir(packageDir)
+    await writeFile(join(packageDir, 'package.json'), JSON.stringify(manifest))
+    await writeFile(join(packageDir, 'index.js'), 'export const answer = 42;\n')
+    const tarball = execFileSync('tar', ['-czf', '-', '-C', dir, 'package'])
+    const integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64')
+    engine.setLlmConfig({ enabled: true, sourceReview: true, model: 'deepseek-flash',
+      baseUrl: 'https://model.example.test/v1', apiKey: 'fixture' })
+    const budgets: number[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === manifest.dist.tarball) return new Response(new Uint8Array(tarball))
+      if (url === 'https://registry.npmjs.org/a') return Response.json({
+        ...packument, versions: { '1.0.0': { ...manifest, dist: { ...manifest.dist, integrity } } },
+      })
+      expect(url).toBe('https://model.example.test/v1/chat/completions')
+      const body = JSON.parse(String(init?.body))
+      budgets.push(body.max_tokens)
+      const { caseId } = JSON.parse(body.messages[1].content)
+      const review = { schemaVersion: 1, caseId, verdict: 'benign', confidence: 0.8,
+        summary: 'The fixture exports a constant.', findings: [], limitations: [] }
+      return Response.json({ choices: [{ message: { content: JSON.stringify(review) } }] })
+    }))
+    expect(engine.getLlmStatus().sourceReviewLimits).toEqual({ maxTokens: 65536, timeoutMs: 300000 })
+    const result = await engine.checkPackage('a', { version: '1.0.0', deep: true })
+    expect(budgets).toEqual([65536])
+    expect(result.security.sourceReview).toMatchObject({ status: 'complete', verdict: 'benign', calls: 1 })
+  })
+
   it('deep CI carries a bundled worker finding and its source location through the facade', async () => {
     const packument = metadata()
     const manifest = { ...packument.versions['1.0.0'], scripts: { postinstall: 'node setup.cjs' } }

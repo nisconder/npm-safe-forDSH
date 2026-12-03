@@ -38,7 +38,7 @@ of the exact version before installing; enforce a mandatory install policy
 in your host or CI separately. A `ci_scan` failure is a tool result that its
 caller must act on.
 
-> The plugin pins **@npm-safe/core 2.0.3**: complete scans with High findings
+> The plugin pins **@npm-safe/core 2.0.4**: complete scans with High findings
 > are at least `suspicious`, and optional LLM **source review** is available
 > behind a separate, default-off switch. See the
 > [shared-core workflow](vendor/README.md) for how the pinned release is
@@ -53,7 +53,7 @@ signals** before the install decision:
 - **Local-first.** Static analysis and caching stay on your machine; no account or hosted backend.
 - **Bounded and inert.** Deep scans parse tarballs in memory within strict byte budgets — never extracted, never executed.
 - **Evidence, not verdicts.** Findings carry severity, rule, file/line location, and recommendations the agent can explain.
-- **Explainable.** 10 metadata rules + 19 deep-scan rules, all configurable through tools and persisted settings.
+- **Explainable.** 10 metadata rules + 20 deep-scan rules, all configurable through tools and persisted settings.
 
 | Use case | Ask the agent | What you get |
 |---|---|---|
@@ -191,7 +191,12 @@ scan is a tool result — your agent or CI must act on it.
 
 ### Rules and configuration
 
-Ten metadata rules and nineteen deep-content rules detect install scripts,
+DSH deep checks use the shared npm-safe LLM profile. With source review enabled,
+DeepSeek Flash allows 65,536 output tokens and five minutes per model call by
+default. Saved limits take precedence. The shared CLI command
+`npm-safe llm reset-limits` restores automatic limits for both apps.
+
+Ten metadata rules and twenty deep-content rules detect install scripts,
 obfuscation, typosquatting, secret exposure, unsafe archives and process/network
 combinations. A deep scan also flags a direct install hook that starts a detached
 bundled worker or enables an embedded program as a systemd user service. Both
@@ -269,7 +274,7 @@ refresh work execute in the shared package.
 | **DSH agent** | Chooses tools, reads evidence, decides whether to install. |
 | **tool-npm-safe** | 14 tools, native DSH bundle, bounded output, cancellation forwarding. |
 | **@npm-safe/core-dsh** | Thin facade: legacy search options and CI report shape only. |
-| **@npm-safe/core 2.0.3** | Registry client, 29-rule scanner, scheduler, SQLite store. |
+| **@npm-safe/core 2.0.4** | Registry client, 30-rule scanner, scheduler, SQLite store. |
 
 ### Key design decisions
 
@@ -326,7 +331,7 @@ pnpm run typecheck
 pnpm run test
 ```
 
-The repository pins a release tarball of `@npm-safe/core@2.0.3` under `vendor/`
+The repository pins a release tarball of `@npm-safe/core@2.0.4` under `vendor/`
 through a workspace override. The scanner source is maintained only in
 [`nisconder/npm-safe`](https://github.com/nisconder/npm-safe). `packages/core`
 is a small compatibility facade, with no copied scanner, database, or registry
