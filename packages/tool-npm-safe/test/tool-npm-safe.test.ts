@@ -231,6 +231,31 @@ describe('tool-npm-safe plugin', () => {
     expect(tool.parameters.properties.version.type).toBe('string')
   })
 
+  it('lists the shared install rules and preserves their findings in DSH structured output', async () => {
+    const { CONTENT_SCAN_RULES } = await vi.importActual<typeof import('@npm-safe/core-dsh')>('@npm-safe/core-dsh')
+    const ruleIds = ['content-install-background-worker', 'content-install-user-service']
+    const rules = CONTENT_SCAN_RULES.filter(rule => ruleIds.includes(rule.id))
+    expect(rules).toHaveLength(2)
+    engine.listRules.mockReturnValueOnce(rules.map(rule => ({ ...rule, enabled: true })))
+    const listing = await capturedTools.find(tool => tool.name === 'rules_list').execute({})
+    const findings = rules.map(rule => ({
+      ruleId: rule.id, ruleName: rule.name, severity: rule.severity, category: rule.category,
+      message: 'Fixture install hook', filePath: 'package/setup.cjs', lineNumber: 2,
+    }))
+    engine.checkPackage.mockResolvedValueOnce({
+      packageName: 'fixture', exists: true, latestVersion: '1.0.0',
+      security: { overallLevel: 'suspicious', overallScore: 70, staticScan: { findings } },
+    })
+    const tool = capturedTools.find(tool => tool.name === 'check_package')
+    const result = await tool.execute({ name: 'fixture', deep: true }, {})
+    expect(validateJsonSchemaValue(tool.output.schema, result)).toEqual([])
+    expect(result.findings).toEqual(findings)
+    for (const rule of rules) {
+      expect(listing).toContain(`${rule.id} [enabled] high`)
+      expect(tool.output.render({}, result)[0].text).toContain(rule.name)
+    }
+  })
+
   // (c) check_package render
   it('check_package output.render returns a text block containing level and score', () => {
     const tool = capturedTools.find((t) => t.name === 'check_package')

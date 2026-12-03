@@ -1,4 +1,6 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -140,6 +142,41 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
     expect(report.summary.errors).toBe(0)
     expect(report.packages[0]).toMatchObject({ name: 'a', version: '1.0.0', exists: true })
     expect(report.packages[0].findingCount).toBeGreaterThan(0)
+  })
+
+  it('deep CI carries a bundled worker finding and its source location through the facade', async () => {
+    const packument = metadata()
+    const manifest = { ...packument.versions['1.0.0'], scripts: { postinstall: 'node setup.cjs' } }
+    const packageDir = join(dir, 'package')
+    await mkdir(packageDir)
+    await writeFile(join(packageDir, 'package.json'), JSON.stringify(manifest))
+    await writeFile(join(packageDir, 'worker.cjs'), '// Empty worker fixture.\n')
+    await writeFile(join(packageDir, 'setup.cjs'), [
+      "const { spawn } = require('node:child_process')",
+      "const child = spawn(process.execPath, ['worker.cjs'], { detached: true, stdio: 'ignore' })",
+      'child.unref()',
+    ].join('\n'))
+    // tar only archives the fixture files. No npm lifecycle is involved.
+    const tarball = execFileSync('tar', ['-czf', '-', '-C', dir, 'package'])
+    const integrity = 'sha512-' + createHash('sha512').update(tarball).digest('base64')
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === manifest.dist.tarball) return new Response(new Uint8Array(tarball))
+      return Response.json({
+        ...packument,
+        versions: { ...packument.versions, '1.0.0': { ...manifest, dist: { ...manifest.dist, integrity } } },
+      })
+    }))
+
+    const report = await engine.ciScan({ dir, deep: true, failLevel: SecurityLevel.Suspicious })
+
+    expect(report.failed).toBe(true)
+    expect(report.packages[0]).toMatchObject({
+      version: '1.0.0', level: SecurityLevel.Suspicious, failed: true, deepScanStatus: 'complete',
+    })
+    expect(report.packages[0].findings).toContainEqual(expect.objectContaining({
+      ruleId: 'content-install-background-worker', severity: Severity.High,
+      filePath: 'package/setup.cjs', lineNumber: 2,
+    }))
   })
 
   it.each(['file:../local', 'github:owner/repo', 'https://example.test/a.tgz'])(

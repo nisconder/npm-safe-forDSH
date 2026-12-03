@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.3 - 2026-12-03
+
+- Pin the DSH facade to `@npm-safe/core@2.0.3`. Deep scans now report install hooks that start a detached bundled worker or enable an embedded program as a systemd user service. Both findings have High severity by default.
+- Detect long runs of Unicode variation selectors in dynamic execution arguments. Tighten short-name typosquatting checks to reduce false positives.
+- Require host approval for tools that change the watchlist, rules or settings. Bound batch size, concurrency, search results and setting inputs.
+
 ## 2.0.2 - 2026-11-14
 
 - Align both adapter packages and the vendored scanner with `@npm-safe/core@2.0.2`.
