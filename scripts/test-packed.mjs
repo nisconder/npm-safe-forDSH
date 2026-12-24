@@ -83,10 +83,17 @@ function installInHost(local, env) {
   writeFileSync(join(scratch, 'pnpm-workspace.yaml'), [
     'packages:', '  - .', 'nodeLinker: hoisted', 'autoInstallPeers: false', 'ignoreScripts: true', 'offline: true', '',
   ].join('\n'))
-  execFileSync(process.execPath, [pnpm, 'install', '--offline', '--ignore-scripts', '--no-frozen-lockfile'], {
-    cwd: scratch, env: { ...env, ...cachePaths(env.TEST_CANDIDATE_CACHE), CI: 'true' },
-    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, timeout: 45_000,
-  })
+  try {
+    execFileSync(process.execPath, [pnpm, 'install', '--offline', '--ignore-scripts', '--no-frozen-lockfile'], {
+      cwd: scratch, env: { ...env, ...cachePaths(env.TEST_CANDIDATE_CACHE), CI: 'true' },
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, timeout: 45_000,
+    })
+  } catch (error) {
+    // pnpm writes offline resolution errors to stdout. Keep the useful text
+    // without dumping a byte array or silently retrying over the network.
+    const detail = error.stdout?.trim() || error.message
+    throw new Error('Offline candidate installation failed. Check --candidate-cache.\n' + detail)
+  }
   verifyCandidate(scratch, scratch, true, env.TEST_NATIVE_BINDING)
 }
 
