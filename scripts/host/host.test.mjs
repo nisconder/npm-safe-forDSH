@@ -164,6 +164,9 @@ test('approvals identify their target, unknown rules fail, and settings are not 
   assert.match(approvals.at(-1).reason, /test\.display/)
   assert.doesNotMatch(approvals.at(-1).reason, /not-in-reason/)
   assert.equal(await success('settings_get', { key: 'test.display' }), 'test.display=not-in-reason')
+  await success('settings_set', { key: 'test.mirror', value: 'https://fixture.invalid/pkg?access_token=PRIVATE_FIXTURE' })
+  assert.doesNotMatch(approvals.at(-1).reason, /PRIVATE_FIXTURE/)
+  assert.equal(await success('settings_get', { key: 'test.mirror' }), 'test.mirror=(redacted)')
 })
 
 // Block at a known request boundary. Timers can cancel the test but never decide its outcome.
@@ -292,6 +295,24 @@ test('CI reads the Agent directory, selects production transitives and blocks in
   assert.match(all, /fixture-corrupt@1\.0\.0/)
 })
 
+test('CI rejects an unsupported archive without disclosing credentials from the lockfile', async () => {
+  const path = join(project, 'package-lock.json')
+  const saved = readFileSync(path)
+  const start = registry.requests.length
+  try {
+    const lock = JSON.parse(saved.toString())
+    lock.packages['node_modules/fixture-worker'].resolved = 'https://fixture.invalid/worker.tgz?token=PRIVATE_FIXTURE'
+    writeFileSync(path, JSON.stringify(lock))
+    const result = await invoke('ci_scan', { lockfile: true })
+    assert.equal(result.isError, true)
+    assert.match(result.error.message, /fixture-worker/)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE_FIXTURE/)
+    assert.equal(registry.requests.length, start)
+  } finally {
+    writeFileSync(path, saved)
+  }
+})
+
 test('CI preserves non-blocking alerts alongside an unknown startup path that fails closed', async () => {
   const path = join(project, 'package.json')
   const saved = readFileSync(path)
@@ -367,6 +388,7 @@ test('local-first reports startup gaps separately from byte coverage and carries
   assert.equal(gap.deepScanStatus, 'complete')
   assert.ok(gap.startupReviewCount > 0)
   assert.ok(gap.startupReviewReasons.includes('missing-entry'))
+  assert.ok(gap.startupReviewDetails.some(item => item.phase === 'postinstall' && item.reason === 'missing-entry'))
   const batch = await success('check_packages', { names: ['fixture-gap', 'fixture-corrupt'], localFirst: true })
   assert.match(batch, /missing-entry/)
   assert.match(batch, /deep failed/)
