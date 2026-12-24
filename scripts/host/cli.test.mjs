@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join, sep } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { runSdk } from './sdk-client.mjs'
 import { createIndex } from './registry-fixture.mjs'
 
 const root = process.cwd()
@@ -34,15 +35,21 @@ writeFileSync(join(launcher, windows ? 'pnpm.cmd' : 'pnpm'), windows
   ? '@echo off\r\n"%TEST_NODE%" "%TEST_PNPM%" %*\r\n'
   : '#!/bin/sh\nexec "$TEST_NODE" "$TEST_PNPM" "$@"\n', { mode: 0o755 })
 
-function dsh(...args) {
+function cliEnvironment() {
   const env = {
     ...process.env, CI: 'true', TEST_NODE: process.execPath, PNPM_HOME: launcher,
+    DSH_PERMISSION_MODE: 'read-only', DSH_PRIMARY_RUNTIME: '',
     PATH: launcher + delimiter + process.env.PATH,
   }
   if (cache) {
     env.PNPM_HOME = join(cache, 'pnpm')
     env.XDG_CACHE_HOME = join(cache, 'cache')
   }
+  return env
+}
+
+function dsh(...args) {
+  const env = cliEnvironment()
   return execFileSync(process.execPath, [bin, ...args], {
     cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 35_000,
   })
@@ -125,10 +132,54 @@ test('the real CLI selects the packed layer, dispatches through the booted profi
   assert.equal(existsSync(join(dir, 'node_modules', name, 'package.json')), false)
 })
 
+async function exerciseProfile(dir, profile) {
+  for (const file of ['cli-provider.mjs', 'agent-turn.mjs', 'registry-fixture.mjs']) {
+    copyFileSync(join(import.meta.dirname, file), join(dir, file))
+  }
+  const patch = join(dir, 'cordis.patch.yml')
+  const original = readFileSync(patch)
+  try {
+    writeFileSync(patch, JSON.stringify([
+      { id: 'agent-default-model', config: { provider: 'fixture', model: 'offline' } },
+      ...['session-title-llm', 'session-telemetry-otel', 'llm-deepseek', 'llm-deepseek-account',
+        'llm-pi-ai', 'upstream-skills'].map(id => ({ id, disabled: true })),
+      ...(profile === 'sdk' ? ['credentials', 'authorization', 'deepseek-account', 'mcp-manager',
+        'schedule', 'tool-schedule'].map(id => ({ id, disabled: true })) : []),
+      { insert: [{ id: 'e2e-provider', name: './cli-provider.mjs', config: { sdk: profile === 'sdk' } }] },
+    ]))
+    if (profile === 'sdk') {
+      return await runSdk(bin, cliEnvironment(), await fromCli('@deepseek-ai/dsh-sdk-protocol'))
+    }
+    const run = (...args) => dsh('--profile', 'headless', '--json', ...args).trim().split(/\r?\n/).map(line => JSON.parse(line))
+    const events = run('Inspect the test release')
+    assert.equal(events[0].type, 'session')
+    const { sessionId } = events[0]
+    assert.ok(sessionId)
+    assert.deepEqual(events.filter(e => e.type === 'tool_call').map(e => e.tool), ['check_package', 'settings_set'])
+    const results = events.filter(e => e.type === 'tool_result')
+    assert.equal(results[0].status, 'completed', JSON.stringify(results[0]))
+    assert.match(results[0].result, /suspicious/)
+    assert.match(results[0].result, /setup\.cjs/)
+    assert.equal(results[1].status, 'error', JSON.stringify(results[1]))
+    assert.match(results[1].result, /approv|deni|reject/i)
+    assert.equal(events.at(-1).type, 'final')
+    assert.equal(events.at(-1).reason.kind, 'completed')
+    assert.equal(events.at(-1).text, 'Inspection complete')
+    const resume = run('--session-id', sessionId, 'Check persisted state')
+    assert.equal(resume[0].sessionId, sessionId)
+    assert.deepEqual(resume.filter(e => e.type === 'tool_call').map(e => e.tool), ['settings_get'])
+    assert.match(resume.find(e => e.type === 'tool_result').result, /test\.headless=\(unset\)/)
+    assert.equal(resume.at(-1).text, 'State verified')
+    console.log('DSH headless JSON verified scan, write denial and resume in a second process')
+  } finally {
+    writeFileSync(patch, original)
+  }
+}
+
 const { PROFILE_TEMPLATES } = await fromCli('@deepseek-ai/dsh-official-bundles')
 const stock = Object.keys(PROFILE_TEMPLATES).filter(p => PROFILE_TEMPLATES[p].bundles.includes('@deepseek-ai/dsh-base'))
 assert.ok(stock.includes('web') && stock.includes('headless'))
-for (const profile of stock) test('stock profile composes and removes the bundle without launching its UI: ' + profile, () => {
+for (const profile of stock) test('stock profile loads the bundle and restores its original configuration: ' + profile, async () => {
   const baseline = dsh('--profile', profile, '--dump-config')
   for (const id of ['dsh-tools', 'dsh-working-directory', 'dsh-jobs-local']) {
     assert.ok(baseline.includes('@deepseek-ai/' + id), profile + ' must provide ' + id)
@@ -139,6 +190,9 @@ for (const profile of stock) test('stock profile composes and removes the bundle
   assert.ok(loaded.includes(name))
   assert.ok(loaded.includes('@deepseek-ai/dsh-tools'))
   assert.equal(read(join(dir, 'package.json')).dsh.profile.bundles.filter(id => id === name).length, 1)
+  if ((profile === 'headless' && process.env.TEST_HEADLESS) || (profile === 'sdk' && process.env.TEST_SDK)) {
+    await exerciseProfile(dir, profile)
+  }
   dsh('plugin', '--profile', profile, 'remove', name)
   assert.ok(dsh('--profile', profile, '--dump-config') === baseline, profile + ' must recover its original configuration')
 })

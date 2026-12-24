@@ -26,14 +26,18 @@ const plugin = await import(specifier)
 const ctx = new Context()
 const project = join(process.cwd(), 'agent-project')
 const approvals = []
-let answer = 'rejected'
+let answer = 'allowed-once'
 let agent, fiber, callId = 0
 
-async function invoke(name, args = {}, signal = AbortSignal.timeout(15_000)) {
+function invoke(name, args, signal) {
+  return dispatch(ctx, agent, name, args, signal)
+}
+
+async function dispatch(context, owner, name, args = {}, signal = AbortSignal.timeout(15_000)) {
   const id = 'call-' + ++callId
-  const batch = await ctx.tools.execute({
+  const batch = await context.tools.execute({
     calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }],
-    agent, signal,
+    agent: owner, signal,
   })
   assert.equal(batch.results.length, 1)
   assert.equal(batch.results[0].callId, id)
@@ -45,7 +49,7 @@ async function success(name, args) {
   assert.ok(result.content[0].text.length)
   return result.value
 }
-const definitions = () => ctx.tools.getAll?.() ?? ctx.tools.definitions()
+const definitions = (context = ctx) => context.tools.getAll?.() ?? context.tools.definitions()
 
 before(async () => {
   mkdirSync(project)
@@ -63,6 +67,15 @@ before(async () => {
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await ctx.plugin(Jobs, {})
   fiber = await ctx.plugin(plugin)
+  ctx.jobs.attachController('host-test')
+  await ctx.plugin(Approval, {})
+  ctx.on('approval/request', async req => {
+    approvals.push({ name: req.toolName, reason: req.reason })
+    return answer
+  })
+  const harness = await mountAgentLoopTestHarness(ctx)
+  agent = await harness.create('paper-session', {}, { cwd: project })
+  agent.session.append('turn/start', { turn: 1 })
 })
 
 after(async () => {
@@ -75,23 +88,24 @@ after(async () => {
 })
 
 test('the packed Cordis patch registers all tools and fails closed without optional host services', async () => {
-  assert.equal(definitions().length, 14)
-  assert.equal((await invoke('watch_add', { name: 'fixture-paper' })).error.info.code, 'APPROVAL_UNAVAILABLE')
-  assert.equal((await invoke('refresh_all')).error.info.code, 'JOB_CONTROLLER_UNAVAILABLE')
-  assert.deepEqual(registry.requests, [])
-  assert.equal(await success('watch_list'), '(empty)')
+  const minimal = new Context()
+  const call = (name, args) => dispatch(minimal, undefined, name, args)
+  try {
+    await mountAgentLoopTestDependencies(minimal, { workingDirectory: true })
+    await minimal.plugin(Jobs, {})
+    await minimal.plugin(plugin)
+    assert.equal(definitions(minimal).length, 14)
+    assert.equal((await call('watch_add', { name: 'fixture-paper' })).error.info.code, 'APPROVAL_UNAVAILABLE')
+    assert.equal((await call('refresh_all')).error.info.code, 'JOB_CONTROLLER_UNAVAILABLE')
+    assert.deepEqual(registry.requests, [])
+    assert.equal((await call('watch_list')).value, '(empty)')
+  } finally {
+    await minimal.fiber.dispose()
+  }
 })
 
 test('the production AgentLoop supplies a working directory and audited approval service', async () => {
-  ctx.jobs.attachController('host-test')
-  await ctx.plugin(Approval, {})
-  ctx.on('approval/request', async req => {
-    approvals.push({ name: req.toolName, reason: req.reason })
-    return answer
-  })
-  const harness = await mountAgentLoopTestHarness(ctx)
-  agent = await harness.create('paper-session', {}, { cwd: project })
-  agent.session.append('turn/start', { turn: 1 })
+  answer = 'rejected'
   assert.equal(await ctx.workingDirectory.ensure(agent), project)
   for (const [name, args] of [
     ['settings_set', { key: 'locale', value: 'secret-test-value' }],

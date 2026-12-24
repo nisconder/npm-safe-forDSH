@@ -1,22 +1,13 @@
 // One complete turn through DSH's native model/tool loop. Only the provider stream is scripted.
 import assert from 'node:assert/strict'
 
-export async function exerciseAgentTurn(ctx, project, { LlmAdapter, createUserMessage }) {
-  const requests = []
-  const events = []
-  const id = 'npm-safe-loop'
-  const calls = [
-    { id: 'scan-1', name: 'check_package', arguments: JSON.stringify({
-      name: 'fixture-worker', version: '1.0.0', localFirst: true,
-    }) },
-    { id: 'denied-2', name: 'settings_set', arguments: JSON.stringify({ key: 'test.nochange', value: 'blocked' }) },
-  ]
+export function scriptedAdapter(LlmAdapter, calls, requests, answer = 'Inspection complete') {
   class ScriptedAdapter extends LlmAdapter {
     async *stream(options) {
       options.signal?.throwIfAborted()
       const step = requests.push({ tools: options.tools, messages: options.messages }) - 1
       const call = calls[step]
-      const block = call ? { type: 'tool-call', ...call } : { type: 'text', text: 'Inspection complete' }
+      const block = call ? { type: 'tool-call', ...call } : { type: 'text', text: answer }
       yield { type: 'block-start', index: 0, blockType: block.type }
       if (call) {
         yield { type: 'tool-call-delta', index: 0, id: call.id, name: call.name, argumentsDelta: call.arguments }
@@ -27,7 +18,20 @@ export async function exerciseAgentTurn(ctx, project, { LlmAdapter, createUserMe
       yield { type: 'finish', reason: { kind: call ? 'tool-calls' : 'stop' } }
     }
   }
-  const stop = ctx.llm.registerAdapter(['fixture'], new ScriptedAdapter())
+  return new ScriptedAdapter()
+}
+
+export async function exerciseAgentTurn(ctx, project, { LlmAdapter, createUserMessage }) {
+  const requests = []
+  const events = []
+  const id = 'npm-safe-loop'
+  const calls = [
+    { id: 'scan-1', name: 'check_package', arguments: JSON.stringify({
+      name: 'fixture-worker', version: '1.0.0', localFirst: true,
+    }) },
+    { id: 'denied-2', name: 'settings_set', arguments: JSON.stringify({ key: 'test.nochange', value: 'blocked' }) },
+  ]
+  const stop = ctx.llm.registerAdapter(['fixture'], scriptedAdapter(LlmAdapter, calls, requests))
   const unsubscribe = ctx.on('session/event', (session, event) => {
     if (session.id === id) events.push(event)
   })

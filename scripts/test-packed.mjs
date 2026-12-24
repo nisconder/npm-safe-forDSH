@@ -52,7 +52,7 @@ try {
     }))
   }
   const suite = cli ? 'cli.test.mjs' : profile ? 'profile.test.mjs' : 'host.test.mjs'
-  for (const file of [suite, 'registry-fixture.mjs', 'agent-turn.mjs', ...(cli ? ['cli-probe.mjs'] : [])]) {
+  for (const file of [suite, 'registry-fixture.mjs', 'agent-turn.mjs', ...(cli ? ['cli-probe.mjs', 'cli-provider.mjs', 'sdk-client.mjs'] : [])]) {
     copyFileSync(join(root, 'scripts/host', file), join(hostRoot, file))
   }
   const env = {
@@ -64,6 +64,8 @@ try {
   }
   if (cli && process.argv.includes('--live-registry')) env.TEST_LIVE_REGISTRY = '1'
   if (cli && process.argv.includes('--ptc')) env.TEST_PTC = '1'
+  if (cli && process.argv.includes('--headless')) env.TEST_HEADLESS = '1'
+  if (cli && process.argv.includes('--sdk')) env.TEST_SDK = '1'
   if (cli && process.argv.includes('--candidate-cache')) {
     const cacheDir = process.argv[process.argv.indexOf('--candidate-cache') + 1]
     assert.ok(cacheDir, 'Provide a prepared, dedicated offline pnpm cache')
