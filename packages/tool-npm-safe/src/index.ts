@@ -203,7 +203,7 @@ export function apply(ctx: Context) {
                 lineNumber: { type: 'integer' },
                 codeSnippet: {
                   type: 'string',
-                  description: 'Truncated excerpt that triggered the finding',
+                  description: 'Truncated excerpt, omitted for sensitive-exposure findings',
                 },
                 recommendation: { type: 'string' },
               },
@@ -484,12 +484,12 @@ export function apply(ctx: Context) {
   // 7. ci_scan：依赖门禁扫描（前台，转发 exec.signal）。
   ctx.tools.register(defineTool({
     name: 'ci_scan',
-    description: 'Scan project dependencies and report severe findings.',
+    description: 'Scan this local project. Read failed, failed packages and non-blocking review in the returned report.',
     parameters: {
       failLevel: {
         type: 'string',
         enum: ['safe', 'suspicious', 'dangerous', 'unknown'],
-        description: 'Level that fails the build (defaults to dangerous)',
+        description: 'Failure threshold for the report (defaults to dangerous). Unknown checks always fail.',
       },
       lockfile: { type: 'boolean', description: 'Scan every lockfile dependency' },
       prod: { type: 'boolean', description: 'Skip devDependencies' },

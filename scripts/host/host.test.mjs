@@ -288,6 +288,29 @@ test('CI reads the Agent directory, selects production transitives and blocks in
   assert.match(all, /fixture-corrupt@1\.0\.0/)
 })
 
+test('CI preserves non-blocking alerts alongside an unknown startup path that fails closed', async () => {
+  const path = join(project, 'package.json')
+  const saved = readFileSync(path)
+  try {
+    const scan = async dependencies => {
+      writeFileSync(path, JSON.stringify({ dependencies }))
+      return success('ci_scan', { localFirst: true, failLevel: 'dangerous' })
+    }
+    const alert = await scan({ 'fixture-worker': '1.0.0' })
+    assert.match(alert, /failed: false/)
+    assert.match(alert, /non-blocking review: 1/)
+    assert.match(alert, /fixture-worker@1\.0\.0: suspicious/)
+    assert.doesNotMatch(alert, /failed packages:/)
+    const mixed = await scan({ 'fixture-worker': '1.0.0', 'fixture-gap': '1.0.0' })
+    assert.match(mixed, /failed: true/)
+    assert.match(mixed, /failed packages:\n- fixture-gap@1\.0\.0: unknown/)
+    assert.match(mixed, /route manual-review.*missing-entry/)
+    assert.match(mixed, /review packages:\n- fixture-worker@1\.0\.0: suspicious/)
+  } finally {
+    writeFileSync(path, saved)
+  }
+})
+
 test('local-first keeps advisory identity for a withdrawn version and blocks CI even at unknown', async () => {
   const name = 'fixture-retired'
   const args = { name, version: '1.0.0', localFirst: true }

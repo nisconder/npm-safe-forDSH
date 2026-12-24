@@ -483,6 +483,28 @@ describe('tool-npm-safe plugin', () => {
     expect(result).not.toContain('report output limit reached')
   })
 
+  it('ci_scan distinguishes non-blocking review gaps from the failure threshold', async () => {
+    const base = { exists: true, version: '1.0.0', level: 'safe', score: 100, findingCount: 0, failed: false }
+    engine.ciScan.mockResolvedValueOnce({
+      dir: '/project', dependencyCount: 4, failLevel: 'dangerous', failed: false, summary: { safe: 3, suspicious: 1 },
+      packages: [
+        { ...base, name: 'all-clear', reviewRoute: 'local-complete' },
+        { ...base, name: 'gap', reviewRoute: 'manual-review', startupReviewCount: 1, startupReviewReasons: ['missing-entry'] },
+        { ...base, name: 'index', reviewRoute: 'unresolved', advisoryStatus: 'unavailable' },
+        { ...base, name: 'signal', level: 'suspicious', findingCount: 1 },
+      ],
+    })
+    const output = await capturedTools.find(t => t.name === 'ci_scan').execute({}, { signal: new AbortController().signal })
+    expect(output).toContain('failed: false')
+    expect(output).not.toContain('failed packages:')
+    expect(output).toContain('non-blocking review: 3')
+    expect(output).toContain('gap@1.0.0')
+    expect(output).toContain('missing-entry')
+    expect(output).toContain('advisories unavailable')
+    expect(output).toContain('signal@1.0.0: suspicious')
+    expect(output).not.toContain('all-clear@')
+  })
+
   // (h) package-controlled text must not bypass the output budget
   describe('output text bounds', () => {
     it('preserves the last verdict in a maximum batch while bounding all evidence', async () => {
@@ -597,6 +619,22 @@ describe('tool-npm-safe plugin', () => {
       },
       registryInfo: { description: '', homepage: '', repository: '' },
       cachedAt: null,
+    })
+
+    it('omits sensitive excerpts from both wire formats and replaces unpaired surrogates', async () => {
+      const result = hugeCheckResult()
+      const finding = result.security.staticScan.findings[0]
+      Object.assign(finding, {
+        category: 'sensitive-exposure', ruleId: 'secret-exposure', ruleName: 'Exposed secret',
+        message: 'Sensitive data\ud800 found \udc00 here 🔍', codeSnippet: 'PRIVATE_FIXTURE',
+      })
+      engine.checkPackage.mockResolvedValueOnce(result)
+      const tool = capturedTools.find(t => t.name === 'check_package')
+      const output = await tool.execute({ name: 'evil' }, { signal: new AbortController().signal })
+      expect(output.findings[0].message).toBe('Sensitive data� found � here 🔍')
+      expect(output.findings[0]).not.toHaveProperty('codeSnippet')
+      expect(tool.output.render({}, output)[0].text).not.toContain('PRIVATE_FIXTURE')
+      expect(validateJsonSchemaValue(tool.output.schema, output)).toEqual([])
     })
 
     it('check_package clamps message, recommendation, path and snippet in schema and render', async () => {

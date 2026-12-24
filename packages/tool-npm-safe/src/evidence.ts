@@ -57,11 +57,7 @@ function rankedFindings<T extends FindingLike>(findings: readonly T[]): T[] {
 export function clip(text: string, max: number): string {
   // Each untrusted field stays on one line, including terminal escapes and direction controls.
   const head = text.slice(0, max).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ' ')
-  return text.length > max ? head.replace(/[\ud800-\udbff]$/, '') + '...' : head
-}
-
-function clipSnippet(text: string): string {
-  return clip(text, MAX_SNIPPET)
+  return (text.length > max ? head.replace(/[\ud800-\udbff]$/, '') + '...' : head).toWellFormed()
 }
 
 export function formatFinding(finding: FindingLike): string {
@@ -84,7 +80,9 @@ function toOutputFinding(finding: ScanFinding) {
     message: clip(finding.message, MAX_MESSAGE),
     ...(finding.filePath ? { filePath: clip(finding.filePath, MAX_PATH) } : {}),
     ...(finding.lineNumber ? { lineNumber: finding.lineNumber } : {}),
-    ...(finding.codeSnippet ? { codeSnippet: clipSnippet(finding.codeSnippet) } : {}),
+    // Excerpts can contain the very credential the rule asks the user to rotate.
+    ...(finding.codeSnippet && finding.category !== 'sensitive-exposure'
+      ? { codeSnippet: clip(finding.codeSnippet, MAX_SNIPPET) } : {}),
     ...(finding.recommendation
       ? { recommendation: clip(finding.recommendation, MAX_RECOMMENDATION) }
       : {}),
@@ -211,13 +209,23 @@ export function formatCiReport(report: CiReport): string {
     parts.push(`${level}: ${count}`)
   }
   const failedPackages = report.packages.filter((pkg) => pkg.failed || pkg.error)
-  if (failedPackages.length > 0) {
-    parts.push('failed packages:')
+  // A passing threshold does not certify that a startup path or advisory lookup was resolved.
+  const review = report.packages.filter(pkg => !pkg.failed && !pkg.error && (
+    pkg.level !== 'safe' || pkg.reviewRoute === 'manual-review' || pkg.reviewRoute === 'unresolved' ||
+    pkg.advisoryStatus === 'unavailable' || pkg.sourceReviewStatus === 'failed' ||
+    ((pkg.startupReviewCount || pkg.reviewRoute === 'source-fallback') && pkg.sourceVerdict !== 'benign')
+  ))
+  if (review.length) parts.push('non-blocking review: ' + review.length)
+  function appendPackages(label: string, packages: readonly PackageResult[]) {
+    if (packages.length === 0) return
+    const heading = label + ' packages:'
+    if (parts.join('\n').length + heading.length + 100 > MAX_REPORT) return
+    parts.push(heading)
     const omittedNotice = (count: number) =>
-      `(+${count} failed packages not shown; report output limit reached)`
+      `(+${count} ${label} packages not shown; report output limit reached)`
     let outputLength = parts.join('\n').length
     let shownPackages = 0
-    for (const pkg of failedPackages) {
+    for (const pkg of packages) {
       const findings = pkg.findings ?? []
       const shown = rankedFindings(findings).slice(0, MAX_BATCH_FINDINGS)
       const packageLines = [
@@ -234,7 +242,7 @@ export function formatCiReport(report: CiReport): string {
         packageLines.push(`  (+${findings.length - shown.length} more)`)
       }
       const packageText = packageLines.join('\n')
-      const remaining = failedPackages.length - shownPackages - 1
+      const remaining = packages.length - shownPackages - 1
       // Reserve the omission notice while keeping each package's evidence whole.
       const noticeLength = remaining > 0 ? omittedNotice(remaining).length + 1 : 0
       if (outputLength + packageText.length + 1 + noticeLength > MAX_REPORT) break
@@ -242,9 +250,11 @@ export function formatCiReport(report: CiReport): string {
       outputLength += packageText.length + 1
       shownPackages++
     }
-    if (shownPackages < failedPackages.length) {
-      parts.push(omittedNotice(failedPackages.length - shownPackages))
+    if (shownPackages < packages.length) {
+      parts.push(omittedNotice(packages.length - shownPackages))
     }
   }
+  appendPackages('failed', failedPackages)
+  appendPackages('review', review)
   return parts.join('\n')
 }
