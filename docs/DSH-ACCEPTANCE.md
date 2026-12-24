@@ -6,6 +6,7 @@
 
 - 默认执行 `pnpm run gauntlet --rounds 2`。它使用仓库锁定的宿主和本机 SQLite 绑定，离线构建、校验、运行测试并比较重复打包的字节。
 - `--candidate-cache DIR` 在每个临时宿主中实际安装候选包。`--trial-core FILE` 再对照一份受信任的开发核心。两者都需要准备好的离线缓存。
+- 有受信任的本地扫描器源码时，可以先运行 `pnpm run pack:trial-core ../npm-store`。将输出的 `.input.tgz` 作为 `--trial-core` 输入。DSH 安装时请选择验收输出 `trial/` 内的插件包。
 - `--cli DIR` 使用独立目录中已安装的官方 DSH。`--web` 只开放本机随机端口，验证匿名访问被拒、会话执行和事件历史。`--live-registry` 单独允许读取 `is-number@7.0.0` 的元数据和归档。
 - 成功后查看输出目录里的 `gauntlet-report.json` 和 `SHA512SUMS`。开发核心包位于 `trial/`，不参与发布。使用 Web 时选择 Standard。更换或移除插件前先退出该 profile 的 DSH 进程。
 
@@ -127,6 +128,20 @@ and verified integrity. The sample is never installed or executed.
 
 ## Development core comparison
 
+From a trusted local scanner checkout with its own compiler and dependencies
+already installed, prepare the input with the following command.
+
+```sh
+pnpm run pack:trial-core ../npm-store
+```
+
+This compiles the current source tree to a temporary directory, including
+uncommitted source edits. It uses the scanner's TypeScript, emits LF, skips
+source maps, normalizes the license and selects the same runtime files as
+the trial packer. The original build directory stays untouched. The private
+`.input.tgz` in `release-assets/trial-input/` is an input to the command
+below. Install the resulting plugin under `trial/` in DSH.
+
 Use only a reviewed `@npm-safe/core` tarball built from trusted source.
 The test executes the scanner. Its dependencies and license must agree with
 the pin, and the archive must include `LICENSE`, `dist/index.js` and
@@ -140,7 +155,7 @@ pnpm run gauntlet --candidate-cache ./fixtures/store --trial-core ./fixtures/cor
 ```
 
 The suite runs the pinned and trial candidates separately on each host.
-The CLI records `structuralControl` for a synthetic package with two
+Each host records `structuralControl` for a synthetic package with two
 placeholder dependencies. A scanner with `content-dependency-padding`
 must return structured evidence including the dependency count. A different
 rule inventory can legitimately give a different result. This fixture
@@ -157,9 +172,9 @@ candidate, `SHA512SUMS` and `gauntlet-report.json`. When requested, the
 private trial has its own subdirectory and checksum list. Only the two
 standard packages belong in the registry release workflow.
 
-Inspect the Node version, `hostInstall`, `cli`, stage versions, per-round
-pass/skip counts and hashes. CLI records include SDK call and approval counts,
-the structural control and any live registry evidence. The older 0.2.2-rc.3
+Inspect the Node version, `hostInstall`, `cli`, DSH and Cordis versions,
+per-round pass/skip counts and hashes. CLI records also include SDK call
+and approval counts and any live registry evidence. The older 0.2.2-rc.3
 host lacks remote workspace selection. Only that capability check can skip.
 A successful report describes this exact set of hosts and package bytes.
 It does not imply a public release or a run of remote CI.

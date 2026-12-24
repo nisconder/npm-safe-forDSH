@@ -31,6 +31,8 @@ assert.equal(workspace.match(override)?.length, 1, 'Expected one shared core ove
 const input = values['core-tarball']
   ? resolve(values['core-tarball']) : join(root, 'vendor', filenameFor(pin.version))
 const { manifest, filename, integrity, entries, bytes } = await readCoreArchive(input)
+assert.ok(!manifest.private && !manifest.npmSafeTrial,
+  'Private scanner builds are for --trial-core only. They cannot be release pins.')
 const destination = join(root, 'vendor', filename)
 const line = "  '@npm-safe/core': file:vendor/" + filename
 const release = {
@@ -53,6 +55,8 @@ if (checking) {
     integrity + ', tarball: ' + spec + '}\n'), 'Vendored core integrity differs from the lockfile')
   console.log('Verified ' + manifest.name + '@' + manifest.version + ' (' + entries.size + ' files)\n' + integrity)
 } else {
+  assert.ok(release.version !== pin.version || release.integrity === pin.integrity,
+    'The pinned release already has a different digest for this version. Use --trial-core for a local comparison.')
   // Write the bytes that were validated, even if the input path changes while being inspected.
   if (input !== destination) await writeFile(destination, bytes)
   wrapper.dependencies[manifest.name] = manifest.version

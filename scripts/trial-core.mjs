@@ -8,6 +8,12 @@ import { readCoreArchive } from './core-archive.mjs'
 const digest = bytes => createHash('sha512').update(bytes).digest('hex')
 const vendor = join(import.meta.dirname, '..', 'vendor')
 
+// Use exactly the same file set when preparing an input and wrapping a third-party tarball.
+export function isTrialRuntime(file) {
+  return file === 'LICENSE' || (/^dist\/(?!cli\/)(?:[\w.-]+\/)*[\w.-]+\.(?:js|d\.ts|json)$/.test(file) &&
+    !file.split('/').some(part => ['.', '..', 'node_modules'].includes(part)))
+}
+
 export async function trialCore(path) {
   if (path === undefined) return
   const pin = JSON.parse(readFileSync(join(vendor, 'core-release.json'), 'utf8'))
@@ -24,10 +30,7 @@ export async function trialCore(path) {
   for (const [name, data] of entries) {
     const file = name.slice('package/'.length)
     // No bins, installers, source maps, shell integration, test data or personal configuration.
-    if (file === 'LICENSE' || /^dist\/(?!cli\/)(?:[\w.-]+\/)*[\w.-]+\.(?:js|d\.ts|json)$/.test(file)) {
-      assert.ok(!file.split('/').includes('node_modules'))
-      files.set(file, data)
-    }
+    if (isTrialRuntime(file)) files.set(file, data)
   }
   const { name, type, license, main, types, exports, engines, dependencies } = reference.manifest
   const pkg = { name, version: manifest.version + suffix, private: true, type, license,

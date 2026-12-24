@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { readEntries } from './core-archive.mjs'
-import { trialCore } from './trial-core.mjs'
+import { isTrialRuntime, trialCore } from './trial-core.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const release = JSON.parse(readFileSync(join(root, 'vendor/core-release.json'), 'utf8'))
@@ -14,11 +14,11 @@ const archivePath = join('vendor', release.filename)
 const archive = readFileSync(join(root, archivePath))
 const tar = gunzipSync(archive)
 
-function headerFor(name, type = '0') {
+function headerFor(name, type = '0', size = 0) {
   const block = Buffer.from(tar.subarray(0, 512))
   block.fill(0, 0, 100)
   block.write(name)
-  block.write('00000000000 ', 124)
+  block.write(size.toString(8).padStart(11, '0') + ' ', 124)
   block[156] = type.charCodeAt(0)
   block.fill(32, 148, 156)
   const checksum = block.reduce((sum, byte) => sum + byte, 0)
@@ -39,6 +39,16 @@ test('the archive reader rejects non-package paths, duplicate names, links and i
   assert.throws(() => readEntries(directory(header)), /checksum/)
   assert.throws(() => readEntries(tar.subarray(0, tar.length - 1)), /Truncated/)
   assert.throws(() => readEntries(Buffer.concat([tar, header])), /Invalid end/)
+})
+
+test('the trial input selects runtime assets and excludes build files and installers', () => {
+  for (const file of ['LICENSE', 'dist/index.d.ts', 'dist/runtime/engine.js', 'dist/data/index.json']) {
+    assert.ok(isTrialRuntime(file), file)
+  }
+  for (const file of ['dist/cli/cli.js', 'dist/index.js.map', 'dist/../index.js', 'dist/./value.json',
+    'dist/node_modules/a/main.js', 'dist/private.key', 'src/scanner.ts', 'postinstall.js', 'package.json']) {
+    assert.ok(!isTrialRuntime(file), file)
+  }
 })
 
 test('an explicit trial has its own identity, excludes CLI files and rejects production dependency drift', async t => {
@@ -89,6 +99,27 @@ test('verification is read-only even for a different archive of the same release
     }
   }
   const lockfile = join(dir, 'pnpm-lock.yaml')
+  // Even the explicit pin-update command must keep trial inputs out of release artifacts.
+  const repacked = check('--core-tarball', other)
+  assert.notEqual(repacked.status, 0)
+  assert.match(repacked.stderr, /different digest for this version/)
+  const blocks = []
+  const files = {
+    'package.json': JSON.stringify({ name: release.name, private: true, version: '9.9.0' }),
+    'dist/index.js': 'export {}', 'dist/index.d.ts': 'export {}',
+  }
+  for (const [path, text] of Object.entries(files)) {
+    const chunk = Buffer.from(text)
+    blocks.push(headerFor('package/' + path, '0', chunk.length), chunk, Buffer.alloc(512 - chunk.length))
+  }
+  const input = join(dir, 'private.tgz')
+  writeFileSync(input, gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)])))
+  const rejected = check('--core-tarball', input)
+  assert.notEqual(rejected.status, 0)
+  assert.match(rejected.stderr, /Private scanner builds/)
+  for (const file of tracked) {
+    assert.ok(readFileSync(join(root, file)).equals(readFileSync(join(dir, file))), file + ' was changed')
+  }
   writeFileSync(lockfile, readFileSync(lockfile, 'utf8').replace(release.integrity, 'sha512-mismatch'))
   const drifted = check('--check')
   assert.notEqual(drifted.status, 0)

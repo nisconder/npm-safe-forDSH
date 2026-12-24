@@ -18,6 +18,10 @@ This workspace uses the built archive recorded in `core-release.json` and
 
 ## Change the release intentionally
 
+Private builds and replacements of an existing version with a different
+digest are rejected. Use the [development comparison](../docs/DSH-ACCEPTANCE.md#development-core-comparison)
+to evaluate those builds without changing the release pin.
+
 1. Obtain the reviewed `@npm-safe/core` archive, preferably from the registry for a release.
 2. Run `node scripts/use-core-tarball.mjs --core-tarball PATH` without check or
    verify flags. This writes the verified bytes into `vendor/` and updates the

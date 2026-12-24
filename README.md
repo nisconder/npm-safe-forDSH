@@ -66,6 +66,8 @@ The gauntlet runs offline by default. It validates the scanner archive, installe
 
 See [DSH acceptance](docs/DSH-ACCEPTANCE.md) to add an isolated CLI, other DSH releases, a live npm sample or an independently built scanner.
 
+To compare a trusted local scanner checkout, run `pnpm run pack:trial-core ../npm-store` after installing the scanner's dependencies. Pass the generated `.input.tgz` to [the development comparison](docs/DSH-ACCEPTANCE.md#development-core-comparison) and install the resulting plugin from `trial/`.
+
 ## 14 tools
 
 | Tool | Inputs and behavior |

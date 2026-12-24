@@ -9,6 +9,7 @@
     "build": "pnpm -r run build",
     "gauntlet": "node scripts/gauntlet.mjs",
     "pack:local": "node scripts/pack-adapters.mjs",
+    "pack:trial-core": "node scripts/pack-trial-core.mjs",
     "test": "pnpm -r run test",
     "check:core": "node scripts/use-core-tarball.mjs --check && node --test scripts/core-archive.test.mjs",
     "test:host": "node scripts/test-packed.mjs",

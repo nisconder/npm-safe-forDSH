@@ -65,6 +65,8 @@ pnpm run gauntlet --rounds 2
 
 默认测试使用仓库锁定的 DSH 组件。完整 CLI、跨版本测试、真实 npm 样本和开发核心对照均为显式选项。详见[验收指南](docs/DSH-ACCEPTANCE.md)。
 
+本地有受信任的 npm-store 源码和对应依赖时，可执行 `pnpm run pack:trial-core ../npm-store` 构建对照输入。将生成的 `.input.tgz` 传给 `--trial-core`，再安装验收目录 `trial/` 下的插件。详见[开发核心对照](docs/DSH-ACCEPTANCE.md#development-core-comparison)。
+
 ## 14 个工具
 
 | 工具 | 主要参数和行为 |
