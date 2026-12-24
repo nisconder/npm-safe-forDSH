@@ -9,7 +9,8 @@
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
     "test:host": "node scripts/test-packed.mjs",
-    "test:profile": "node scripts/test-packed.mjs --profile"
+    "test:profile": "node scripts/test-packed.mjs --profile",
+    "test:cli": "node scripts/test-packed.mjs --cli"
   },
   "devDependencies": { "@npm-safe/core-dsh": "workspace:^" },
   "repository": {
