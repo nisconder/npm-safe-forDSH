@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.0 - Unreleased
+
+- Show up to eight startup review details, including the affected phase,
+  truncated field count and conditional destinations. Keep raw inputs out
+  of the summary. Include deferred paths in non-blocking CI review.
+- Block CI on incomplete cached content scans. Redact URL credentials,
+  omit sensitive startup excerpts and validate names before watch removal.
+- Move private adapters and trial scanners to `preview/`. A newer trial
+  can replace a published plugin and roll back without leaving a nested
+  facade ahead of the installed release in Node's search path.
+- Verify both installed ESM imports. Add a repeatable 2.1.0 release
+  round trip with [the original npm archives](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback).
+- Require the verified scanner pin to match both adapters before publishing.
+  Use `--trial-core` while the release pin is still 2.1.0.
+
 ## 2.1.0 - 2026-12-24
 
 - Pin both DSH adapters to the verified `@npm-safe/core@2.1.0` release.

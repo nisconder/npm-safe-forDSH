@@ -26,6 +26,8 @@ Ask DSH to inspect an **exact npm release** before installing it. The agent gets
 
 **Version 2.1.0** pins `@npm-safe/core-dsh@2.1.0` and `@npm-safe/core@2.1.0` with 12 metadata rules and 47 content rules. The npm badge tracks the registry. Check the plugin's source details in DSH for the installed version and use `rules_list` to see the active rules.
 
+**2.2.0 preview** adds R33 support. This branch still pins the released 2.1.0 scanner. To exercise all 12 metadata and 68 content rules, use the [private trial](docs/DSH-ACCEPTANCE.md#development-core-comparison) built with the reviewed 2.2.0 core. If the profile used an older private bundle with nested dependencies, remove that bundle before installing the preview.
+
 ## Install
 
 The example uses the `web` profile in DSH `0.3.0-rc.4`. The adapter requires Node.js 24.9 or later. The CLI has a stricter engine range. Node.js 24.22.3 works for both. Check `dsh --version` and `pnpm --version` first.
@@ -58,7 +60,7 @@ pnpm install --frozen-lockfile
 pnpm run gauntlet --rounds 2
 ```
 
-The gauntlet runs offline by default. It validates the scanner archive, installed files and lockfile, builds and typechecks both packages, runs unit tests and drives the DSH host and official plugin manager. Each round repacks the adapters and compares their bytes. Successful runs put two standard tarballs, one `-local.0` candidate, `SHA512SUMS` and `gauntlet-report.json` in `release-assets/adapters-2.1.0/`. To package an existing build, run `pnpm run pack:local`.
+The gauntlet runs offline by default. It validates the scanner archive, installed files and lockfile, builds and typechecks both packages, runs unit tests and drives the DSH host and official plugin manager. Each round repacks the adapters and compares their bytes. Successful runs put two standard tarballs, one `-local.0` candidate, `SHA512SUMS` and `gauntlet-report.json` in `release-assets/adapters-2.2.0/`. To package an existing build, run `pnpm run pack:local`.
 
 To test a local build, replace the npm specifier in the install command with the path to the `-local.0.tgz` archive. It includes the facade and still requires the shared scanner and its dependencies. Use separate profiles for private trials. For an [upgrade and rollback test](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback), stop the running profile before each replacement.
 

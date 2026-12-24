@@ -10,6 +10,8 @@ browser checks.
 
 [2026 年 12 月 24 日实测](acceptance/2026-12-24/README.md)包含三轮宿主测试、独立的 Web 界面验收和逐轮记录。
 
+- 2.2.0 候选分支的常规包仍引用已发布的 2.1.0 核心。评估 R33 时使用 `--trial-core`，选择输出目录 `trial/` 下的独立插件。
+- `--previous-packs DIR` 配合 `--cli`、`--candidate-cache` 和 `--trial-core`，额外执行已发布的 2.1.0 三件套直接升级和回退。若这个 profile 安装过内嵌 `node_modules` 的旧私有包，请先退出该 profile 的进程，再用 `dsh plugin --profile <profile> remove @npm-safe/dsh-tool-npm-safe` 移除旧包。普通 2.1.0 用户无需此步骤。
 - 默认执行 `pnpm run gauntlet --rounds 2`。它使用仓库锁定的宿主和本机 SQLite 绑定，离线构建、校验、运行测试并比较重复打包的字节。
 - `--candidate-cache DIR` 在每个临时宿主中实际安装候选包。`--trial-core FILE` 再对照一份受信任的开发核心。两者都需要准备好的离线缓存。
 - 有受信任的本地扫描器源码时，可以先运行 `pnpm run pack:trial-core ../npm-store`。将输出的 `.input.tgz` 作为 `--trial-core` 输入。DSH 安装时请选择验收输出 `trial/` 内的插件包。
@@ -154,8 +156,15 @@ The test executes the scanner. Its dependencies and license must agree with
 the pin, and the archive must include `LICENSE`, `dist/index.js` and
 `dist/index.d.ts`. The trial packer selects runtime and type files, omits
 the CLI and source maps, and records the source archive's full SHA-512 in
-`trial/trial-core.json`. The private plugin and scanner carry a digest
-suffix so two builds with an identical upstream version remain distinct.
+`trial/trial-core.json`. The private plugin and scanner share a suffix derived
+from the core archive. The plugin adds `.a<12 hex digits>` derived from the
+two adapter archives and preview layout. Changes to the adapters get a new
+trial identity even when the scanner is unchanged.
+
+Standard packages map `#npm-safe/facade` and `#npm-safe/scanner` to registry
+packages. In a private package the same JS loads the facade in `preview/`.
+A trial also carries the scanner in `preview/scanner/`. These directories
+stay outside the normal package lookup path on rollback.
 
 ```sh
 pnpm run gauntlet --candidate-cache ./fixtures/store --trial-core ./fixtures/core.tgz --cli ./fixtures/cli --web --rounds 2 --out ./release-assets/comparison
@@ -190,6 +199,38 @@ checks reuse cached metadata without `forceRefresh`. An immutable synthetic
 tarball keeps its original integrity value between processes. Each result
 must agree with its fresh-install control. Finally the CLI removes the plugin
 and the test confirms the original profile configuration and retained data.
+
+### Check the published 2.1.0 baseline
+
+The regular comparison uses the current adapter code on both sides. Pass
+`--previous-packs DIR` to add a second round trip to each gauntlet round,
+starting with the published 2.1.0 plugin, facade and scanner. The same
+option on `test:upgrade` selects just that round trip.
+
+Prepare `DIR` with the reviewed npm archives
+`npm-safe-dsh-tool-npm-safe-2.1.0.tgz` and `npm-safe-core-dsh-2.1.0.tgz`.
+The test reads `npm-safe-core-2.1.0.tgz` from `vendor/` while that pin
+is active. Include it in `DIR` after promoting a newer pin. All three
+SHA-512 values are fixed in [the verifier](../scripts/previous-release.mjs).
+Keep the 2.1.0 core and its dependencies in the prepared offline store.
+
+```sh
+pnpm run gauntlet --cli ./fixtures/cli --web --candidate-cache ./fixtures/store --trial-core ./fixtures/core.tgz --previous-packs ./fixtures/previous --rounds 2
+```
+
+For each replacement the verifier checks the installed bytes and resolves
+both imports from the entrypoint directories. The synthetic placeholder
+control must be absent in 2.1.0, appear under the trial and disappear on
+rollback. The settings and watch list must survive the transitions.
+
+**Profiles with older private builds.** Some earlier private archives
+bundled a facade under `node_modules`. An in-place replacement can leave
+that copy ahead of the intended release even when every lockfile entry
+looks correct. Stop DSH for that profile, remove the older private plugin
+and reinstall the desired archive. If a previous replacement already left
+the old copy behind, remove the current plugin before reinstalling.
+Use the same profile and retain its scanner database. A normal registry
+installation of 2.1.0 can upgrade directly.
 
 ## Read the result
 

@@ -27,6 +27,8 @@ npm 供应链安全工具。
 
 **2.1.0 版**固定使用 `@npm-safe/core-dsh@2.1.0` 和 `@npm-safe/core@2.1.0`，内置 12 条元数据规则与 47 条内容规则。顶部 npm 徽章显示仓库公开版本。请在 DSH 组件来源中查看已安装的版本，用 `rules_list` 核对当前实例的规则。
 
+**2.2.0 预览版**已适配 R33。本分支仍固定已发布的 2.1.0 核心。要验证 12 条元数据规则和 68 条内容规则，请用经核验的 2.2.0 核心构建[私有试用包](docs/DSH-ACCEPTANCE.md#development-core-comparison)。曾安装过内嵌依赖的旧私有包时，请先在原 profile 移除旧包，再安装新版。
+
 ## 安装
 
 以下步骤使用 DSH `0.3.0-rc.4` 的 `web` 配置。插件要求 Node.js 24.9 以上，官方 CLI 的要求更高，使用 Node.js 24.22.3 可同时满足两者。先确认 `dsh --version` 和 `pnpm --version`。
@@ -59,7 +61,7 @@ pnpm install --frozen-lockfile
 pnpm run gauntlet --rounds 2
 ```
 
-`gauntlet` 默认离线，校验核心和实际安装文件，执行编译、类型检查、单测、宿主测试与插件管理器测试。每一轮重新打包并逐字节比较。通过后在 `release-assets/adapters-2.1.0/` 生成两个常规包、一个 `-local.0` 候选包、`SHA512SUMS` 和 `gauntlet-report.json`。只需打包已有构建时用 `pnpm run pack:local`。
+`gauntlet` 默认离线，校验核心和实际安装文件，执行编译、类型检查、单测、宿主测试与插件管理器测试。每一轮重新打包并逐字节比较。通过后在 `release-assets/adapters-2.2.0/` 生成两个常规包、一个 `-local.0` 候选包、`SHA512SUMS` 和 `gauntlet-report.json`。只需打包已有构建时用 `pnpm run pack:local`。
 
 测试本地构建时，将安装命令中的 npm 包名与版本换成 `-local.0.tgz` 文件的路径。这个包内置适配层，仍需解析共享核心及其依赖。开发试用包建议使用独立的 profile。如需[升级和回退测试](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback)，每次替换前先退出该 profile 的 DSH 进程。
 
