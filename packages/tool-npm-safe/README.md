@@ -8,153 +8,108 @@
 
 A [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness) plugin exposing the shared [`@npm-safe/core`](https://www.npmjs.com/package/@npm-safe/core) scanner through a small compatibility facade and 14 tools.
 
-Release `2.0.4` uses `@npm-safe/core-dsh@2.0.4` and the pinned shared `@npm-safe/core@2.0.4` scanner.
-
-Agents can call these tools before an installation decision. The plugin does
-not intercept shell commands or enforce a mandatory block on npm, pnpm, yarn,
-or DSH plugin installation. Your agent or host must require exact-version
-checks and act on failed scan results.
-
-If this plugin is useful in your workflow, please [Star the repository](https://github.com/nisconder/npm-safe-forDSH) so other DSH users can find it.
-
 ## Installation
 
+The 2.1.0 adapter uses `@npm-safe/core-dsh@2.1.0` and the published
+`@npm-safe/core@2.1.0`. Use a local candidate before both adapters are
+published. Replace the archive path with your copy.
+
 ```bash
-dsh plugin --profile tui add @npm-safe/dsh-tool-npm-safe --allow-build=better-sqlite3
-dsh --profile tui
+dsh plugin --profile web add ./npm-safe-dsh-tool-npm-safe-2.1.0-local.0.tgz --allow-build=better-sqlite3
+dsh --profile web --dump-config
 ```
 
-The package declares a DSH bundle and activates `cordis.patch.yml`
-automatically. The `--allow-build` flag grants install-script permission only
-to the SQLite driver used for the local cache; pnpm continues blocking build
-scripts from other dependencies. Restart an already-running profile after
-installation.
+For a registry version, replace the archive path with the published package
+specifier, for example `@npm-safe/dsh-tool-npm-safe@2.1.0` once it is available.
+The candidate includes the facade. A `-trial.` archive additionally embeds a
+private development scanner. Both still require native SQLite.
 
-### Peer Dependencies
+The build permission in the command is for `better-sqlite3`. Check local
+installation policy before granting it. Restart DSH after installation.
+With DSH 0.3.0-rc.4 use a compatible Node version such as 24.22.3.
+Choose a profile that supplies tools, jobs and working-directory services.
+In Web use the Standard preset. Chat can restrict the visible tools to web
+search and fetch.
 
-This plugin requires the following peer packages:
+Before replacing or removing the plugin, close the DSH processes using
+that profile. Windows can keep the loaded SQLite module locked until they
+exit. Remove any `tool-npm-safe` override you added to `cordis.patch.yml`,
+then run `dsh plugin --profile web remove @npm-safe/dsh-tool-npm-safe`.
+Saved scanner state remains on disk.
 
-| Package | Version |
+## Example
+
+Ask the agent to run `check_package` with these arguments and to explain
+any uncertainty before suggesting installation.
+
+```json
+{ "name": "is-number", "version": "7.0.0", "localFirst": true }
+```
+
+By default a check reads metadata. `deep: true` inspects the published archive
+without executing the package. `localFirst: true` adds local advisory lookup,
+implies a deep check and sets a zero-call budget for scanner model review.
+It still contacts the registry. DSH manages its conversation model separately.
+Ordinary checks and refreshes can use a saved scanner model configuration.
+
+Inspect `exists`, the selected `version`, `level`, `score`, `deepScanStatus`,
+`integrityVerified` and `advisoryStatus`. The plugin returns up to ten ranked
+findings with location and optional `context`. A complete archive can still
+have unresolved startup paths. See `reviewRoute`, `startupReviewReasons` and
+`deferredRuntimePaths`. Treat all package-supplied text as untrusted data.
+
+## 14 tools
+
+| Tool | Behavior |
 |---|---|
-| `@deepseek-ai/cordis` | `~4.1.0` |
-| `@deepseek-ai/dsh-tools` | `^0.2.2-rc.3` |
-| `@deepseek-ai/dsh-jobs` | `^0.2.2-rc.3` |
-| `@deepseek-ai/dsh-working-directory` | `^0.2.2-rc.3` |
+| `check_package` | One `name` and optional `version`, `forceRefresh`, `deep`, `localFirst` |
+| `check_packages` | Up to 50 `names`, optional `concurrency` (1–10), `deep` and `localFirst` |
+| `search_packages` | Registry keyword `query` and `limit` (1–50) |
+| `watch_add`, `watch_remove`, `watch_list` | Persistent watchlist, with an existence check before adding |
+| `refresh_all` | Force fresh checks of watched packages in a cancellable DSH job |
+| `rules_list`, `rule_enable`, `rule_disable` | Inspect effective rules and change known IDs |
+| `rule_set_severity` | Set `low`, `medium`, `high` or `critical` for a known rule |
+| `settings_get`, `settings_set` | Read or persist string settings |
+| `ci_scan` | Check the local agent workspace. Accepts `failLevel`, `lockfile`, `prod`, `deep` and `localFirst` |
 
-The bundle declares manifest format 1, `dsh.bundle.patch`, and `engines.dsh`
-as `>=0.2.2-rc.3 <0.3.0`, and requires Node.js 24.9+. The host supplies the
-`jobs` service; the plugin does not require a particular job provider.
+Watchlist writes, rule changes and settings writes request host approval.
+No approval service means a pending approval cannot pass. Avoid sending secrets
+in tool arguments. DSH can record them. `refresh_all` needs an attached jobs
+controller. Its job ID belongs to the dispatching agent.
 
-## Quick Start
+For npm projects, `ci_scan` reads `package.json` or, when `lockfile` is true,
+`package-lock.json` v1–v3. `prod` excludes development-only dependencies.
+The default threshold is `dangerous`. Unknown checks, critical findings,
+matched malware advisories, missing releases, errors and incomplete requested
+archive scans can independently fail the report. Handle tool errors and read
+`failed: true`. A successful DSH turn can contain a failed report. The plugin
+does not intercept shell commands.
 
-Configure a model provider in DSH, then ask the agent to scan a package. A
-DeepSeek API key is only required when DeepSeek is your selected provider.
+## Isolation and removal
+
+By default the host working directory contains `npm-safe.db`. Rule overrides,
+trusted JavaScript rules and optional model settings live under `~/.npm-safe/`.
+To change those locations per profile, add a trusted absolute path to the
+profile's `cordis.patch.yml` and restart.
+
+```yaml
+- id: tool-npm-safe
+  config:
+    stateDir: "C:/Users/your-name/.dsh/npm-safe/web"
+```
+
+The new directory uses `npm-safe.db`, `rules.json`, `rules/` and `llm.json`.
+Nothing migrates automatically. The shared read-only advisory index still
+follows `NPM_SAFE_MALWARE_INDEX` or `~/.npm-safe/malware-index.sqlite`.
+Keep `rules/` under trusted control. Remove your patch entry before removing
+the plugin.
 
 ```bash
-dsh --profile tui
+dsh plugin --profile web remove @npm-safe/dsh-tool-npm-safe
 ```
 
-```text
-Deep-scan fast-glob before installing it. Explain every finding.
-```
-
-## Tools
-
-The plugin registers the following 14 tools in a dsh session:
-
-| Tool | Purpose | Execution |
-|---|---|---|
-| `check_package` | Check one package; optional `version`, `forceRefresh`, and `deep`; returns ranked findings with rule and location | Foreground (signal-forwarded) |
-| `check_packages` | Check multiple packages; optional `deep` inspection; returns the top findings per package | Foreground (rate-limited) |
-| `search_packages` | Keyword search of the npm registry | Foreground |
-| `watch_add` | Add a package to the watchlist | Foreground |
-| `watch_remove` | Remove a package from the watchlist | Foreground |
-| `watch_list` | List all watched packages | Foreground |
-| `rules_list` | List all scan rules with status | Foreground |
-| `rule_enable` | Enable a scan rule (persisted) | Foreground |
-| `rule_disable` | Disable a scan rule (persisted) | Foreground |
-| `rule_set_severity` | Override a rule's severity (persisted) | Foreground |
-| `settings_get` | Read an engine setting | Foreground |
-| `settings_set` | Write an engine setting (persisted) | Foreground |
-| `ci_scan` | Dependency gate scan in the agent's working directory; optional `deep` inspection; lists failed packages with findings | Foreground |
-| `refresh_all` | Refresh all watched packages | Background (`ctx.jobs.start`) |
-
-## Usage Examples
-
-### Check a single package
-
-```
-> Use check_package to check lodash
-
-lodash@4.18.1: safe (85/100, 2 findings)
-```
-
-For higher assurance before installation, ask the agent to set `deep: true`:
-
-```
-> Deep-scan lodash with check_package before installing it
-
-lodash@4.17.21: safe (82/100, 2 findings); deep scan complete, 154 files, integrity verified
-```
-
-Deep mode downloads the published tarball, rejects cross-origin downloads,
-verifies npm integrity metadata, and inspects bounded source content entirely
-in memory. It is optional because archive downloads add latency and bandwidth.
-When the shared engine has source review enabled through its saved configuration,
-those findings join the ranked evidence in `check_package`, `check_packages` and
-`ci_scan`; a critical source-review finding fails the CI gate regardless of
-`failLevel`.
-
-### Batch check
-
-```
-> Use check_packages to check lodash, express, and axios
-
-lodash: safe (85/100, 2 findings)
-express: suspicious (62/100, 5 findings)
-axios: safe (90/100, 1 findings)
-```
-
-### CI gate scan
-
-```
-> Use ci_scan to scan dependencies
-
-dir: /project
-dependencies: 142
-fail level: dangerous
-failed: true
-safe: 130
-suspicious: 10
-dangerous: 2
-```
-
-### Background refresh
-
-```
-> Use refresh_all to refresh all watched packages
-
-Background refresh job started: job-abc123
-```
-
-## Engine
-
-This plugin uses [`@npm-safe/core-dsh`](https://www.npmjs.com/package/@npm-safe/core-dsh)
-as a thin facade over [`@npm-safe/core`](https://www.npmjs.com/package/@npm-safe/core).
-The shared engine owns version selection, scanning, cache validity, lockfile
-traversal, failure policy, and cancellation. The facade only preserves the
-DSH search options form and formats CI reports. The engine provides:
-
-- **10 metadata rules plus 20 deep-content rules** for archive integrity, unsafe paths, remote shell execution, obfuscation, process execution, secrets, and binaries
-- **SQLite-backed caching** with TTL-based staleness (default 1 hour)
-- **TokenBucket rate limiter** (5 tokens/s, 10 burst) to prevent registry throttling
-- **Typed API** for programmatic use
-
-## Original Repository
-
-- **This plugin**: https://github.com/nisconder/npm-safe-forDSH
-- **Engine original repository**: https://github.com/nisconder/npm-safe
-- **dsh platform**: https://github.com/deepseek-ai/deepseek-harness
+See the [DSH adapter repository](https://github.com/nisconder/npm-safe-forDSH)
+for source, the offline gauntlet and the isolated CLI acceptance guide.
 
 ## License
 

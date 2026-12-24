@@ -19,312 +19,121 @@ npm 供应链安全工具。
 [![dsh-plugin](https://img.shields.io/badge/dsh--plugin-4D6BFE?style=flat-square)](https://github.com/topics/dsh-plugin)
 [![dsh.so risk](https://cdn.dsh.so/badge/npm-safe-fordsh.svg)](https://www.dsh.so/artifact/npm-safe-fordsh/?ref=badge)
 
-[安装](#30-秒安装) · [功能特性](#功能特性) · [安全模型](#安全模型) · [工具目录](#14-个智能体工具) · [文档](#文档) · [English](README.md)
+[安装](#安装) · [工具](#14-个工具) · [如何判断结果](#如何判断结果) · [验收](docs/DSH-ACCEPTANCE.md) · [English](README.md)
 
 </div>
 
----
+让 DSH 在安装前检查**具体版本**，并把命中的规则、源码位置、扫描覆盖范围和风险等级带回同一轮对话。插件由智能体按需调用。要强制拦截安装命令，还需在宿主或 CI 中执行自己的安装策略。
 
-`npm-safe-forDSH` 让智能体在安装之前检查 npm 包元数据和已发布 tarball，并在同一段
-会话里返回证据、风险等级和可解释的 0–100 评分。检测通过固定版本的
-[`@npm-safe/core`](https://github.com/nisconder/npm-safe) 扫描器在本地完成——无需账号、
-无托管后端，默认不会把包源码发送给外部 LLM。
+本分支是 **2.1.0 候选版**。顶部 npm 徽章指向公开版本。候选版固定使用已发布的 `@npm-safe/core@2.1.0`，内置 12 条元数据规则与 47 条内容规则。单独打包的开发核心可能提供不同的规则，使用 `rules_list` 核对当前实例。
 
-插件提供智能体可调用的检查工具，不会统一拦截 shell 命令，也不会自动阻止
-所有 npm、pnpm、yarn 或 DSH 插件安装。请在智能体工作流中要求先检查将要安装的
-精确版本，并由宿主或 CI 强制执行安装策略。`ci_scan` 的失败结果需要调用方处理。
+## 安装
 
-> 插件固定使用 **@npm-safe/core 2.0.4**：完整扫描含 High 发现时等级至少为
-> `suspicious`；可选的 LLM **源码复核**使用独立的默认关闭开关。固定发行版的
-> 更新与验证方式见[共享核心工作流](vendor/README.md)。
+以下步骤使用 DSH `0.3.0-rc.4` 的 `web` 配置。插件要求 Node.js 24.9 以上，官方 CLI 的要求更高，使用 Node.js 24.22.3 可同时满足两者。先确认 `dsh --version` 和 `pnpm --version`。
 
-## 为什么选择 npm-safe-forDSH？
+### 从候选包安装
 
-`npm audit` 擅长发现已知依赖版本的已公开漏洞；npm-safe-forDSH 与之互补，
-在安装决策之前为智能体提供**供应链攻击信号**：
+在仓库根目录运行。已有 `.tgz` 时可以改用它的完整路径。候选包内置了适配层，包管理器仍需解析共享核心及其生产依赖。
 
-- **本地优先。** 静态分析与缓存留在你的机器上，无需账号、无托管后端。
-- **受限且惰性。** 深度扫描在严格字节预算内于内存中解析 tarball——绝不解压、绝不执行。
-- **给证据，不给判决。** 发现附带严重性、规则、文件/行号位置与建议，智能体可以逐项解释。
-- **可解释。** 10 条元数据规则 + 20 条深度扫描规则，全部可通过工具与持久化设置配置。
+```bash
+dsh plugin --profile web add ./release-assets/adapters-2.1.0/npm-safe-dsh-tool-npm-safe-2.1.0-local.0.tgz --allow-build=better-sqlite3
+dsh --profile web --dump-config
+```
 
-| 场景 | 对智能体说 | 得到什么 |
-|---|---|---|
-| 选包前检查 | `使用 check_package 检查 lodash` | 发现项、风险等级、安全评分 |
-| 校验发布内容 | `安装 fast-glob 前先做深度扫描` | 完整性验证后的 tarball 检查 |
-| 保护项目 | `使用 ci_scan 扫描依赖` | 依赖门禁，列出未通过的包 |
-| 对比候选 | `使用 check_packages 检查 lodash、express、axios` | 每个包的排序证据 |
-| 跟踪依赖 | `把 axios 加入监视列表` | 持久监视列表 + 后台刷新 |
+在输出中确认有 `@npm-safe/dsh-tool-npm-safe`，重启已有会话或运行 `dsh --profile web`。`--allow-build=better-sqlite3` 允许 SQLite 原生驱动的构建步骤，请先核对你的安装策略。隔离验收禁用了安装脚本并复用同版本本机绑定，未验证首次编译。若使用独立的 `-trial.` 试用包，将上面的文件路径换成试用包路径。两者占用同一个插件名，建议分开测试。
+
+Web 端请选择 **Standard**。Chat 预设只允许网页搜索与抓取工具。配置会话模型后，可以试用这条请求。
+
+> 用 check_package 检查 is-number 的 7.0.0 版本。设置 localFirst 为 true，报告版本、压缩包完整性、检查覆盖范围和未解决的问题。不要安装。
+
+更新或移除插件前，先关闭正在使用这个 profile 的 DSH 进程。Windows 会在进程运行期间锁定已加载的 SQLite 原生模块。如果手动添加过 `tool-npm-safe` 配置，请先从该 profile 的 `cordis.patch.yml` 中删除这一项。移除插件时使用原来的 profile，数据库和扫描设置会保留。
+
+```bash
+dsh plugin --profile web remove @npm-safe/dsh-tool-npm-safe
+```
+
+### 从源码构建并验证
+
+仓库固定 pnpm 11.7.0。准备好受信任的依赖和匹配当前 Node ABI 的 `better-sqlite3` 原生绑定后执行下列命令。新装开发依赖时应先查看 `pnpm-workspace.yaml` 的构建权限。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run gauntlet --rounds 2
+```
+
+`gauntlet` 默认离线，校验核心和实际安装文件，执行编译、类型检查、单测、宿主测试与插件管理器测试。每一轮重新打包并逐字节比较。通过后在 `release-assets/adapters-2.1.0/` 生成两个常规包、一个 `-local.0` 候选包、`SHA512SUMS` 和 `gauntlet-report.json`。只需打包已有构建时用 `pnpm run pack:local`。
+
+默认测试使用仓库锁定的 DSH 组件。完整 CLI、跨版本测试、真实 npm 样本和开发核心对照均为显式选项。详见[验收指南](docs/DSH-ACCEPTANCE.md)。
+
+## 14 个工具
+
+| 工具 | 主要参数和行为 |
+|---|---|
+| `check_package` | `name` 与 `version` 分开填写。支持精确版本、范围、标签、`forceRefresh`、`deep` 和 `localFirst`。返回结构化对象 |
+| `check_packages` | `names` 接收 1–50 个包名，按输入顺序报告。`concurrency` 限制在 1–10。支持 `deep` 和 `localFirst` |
+| `search_packages` | `query` 搜索 npm，`limit` 限制在 1–50 |
+| `watch_add`、`watch_remove`、`watch_list` | 添加前验证包存在。监控列表持久化 |
+| `rules_list`、`rule_enable`、`rule_disable` | 查看有效规则，按 `ruleId` 修改状态 |
+| `rule_set_severity` | 按 `ruleId` 设置 `low`、`medium`、`high` 或 `critical` |
+| `settings_get`、`settings_set` | 读写字符串设置。已知凭据键和含认证信息的 URL 在读取时隐藏 |
+| `ci_scan` | 扫描当前智能体的本地项目，支持 `lockfile`、`prod`、`failLevel`、`deep`、`localFirst` |
+| `refresh_all` | 强制刷新监控列表，返回 DSH 后台任务 ID。需要宿主连接任务控制器 |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-architecture.zh.svg">
   <img alt="DSH 智能体调用 tool-npm-safe 的 14 个工具之一；兼容层转发到固定版本的 @npm-safe/core 扫描器，读取 npm 元数据和已发布 tarball，并返回发现、等级和评分" src="docs/assets/dsh-architecture.zh-light.svg" width="100%">
 </picture>
 
-<sub>智能体选择工具，兼容层转发到固定版本核心，证据在同一轮会话返回；插件不会拦截安装命令。</sub>
+写入监控列表、规则和设置的 6 个工具会请求 DSH 审批，并保留宿主已有的否决或取消决定。没有审批服务时，要求审批的操作会被拒绝。请勿把密钥作为工具参数提交，宿主可以记录调用参数。前台请求支持取消，插件卸载会取消并等待正在运行的扫描和刷新任务。
 
-> 如果它让你的智能体工作流更安全，请为仓库点一个 **Star**。这会帮助其他 DSH
-> 用户发现这个独立安全工具。
+## 如何判断结果
 
-## 30 秒安装
+`check_package` 可以使用这组参数。
 
-需要 Node.js 24.9+，以及已配置模型提供方的 DSH profile。
-
-```bash
-dsh plugin --profile tui add @npm-safe/dsh-tool-npm-safe --allow-build=better-sqlite3
-dsh --profile tui
+```json
+{ "name": "is-number", "version": "7.0.0", "localFirst": true }
 ```
 
-安装后请重启正在运行的 profile，然后直接提问：
+1. 核对 `package`、`version`、`exists`。下架版本仍可能有精确版本的公告证据。
+2. 查看 `level`、`score` 和 `findings`。评分越高，已知风险越少。最多返回 10 条按严重性排序的发现，`findingCount` 和 `findingsTruncated` 表明是否还有未展示项。`context` 可注明启动路径、输入类别、前提条件和结构信息。`conditional` 和 `unverified` 不能证明代码实际运行。
+3. 深扫时核对 `deepScanStatus`、`deepScanReason`、`filesScanned`、`integrityVerified`。`complete` 说明归档读取完成，仍要另看 `startupReviewReasons`、`deferredRuntimePaths` 和 `reviewRoute`。
+4. 核对 `advisoryStatus`、`advisoryIds` 和 `advisoryScope`。`unavailable` 表示索引不可用。`no-match` 只表示当前索引没有命中。
 
-```text
-安装 fast-glob 前先做深度扫描，并解释每一项发现。
+默认检查元数据。`deep: true` 获取发布归档并在内存中静态检查，扫描器不会安装或执行被检查包。静态扫描上限为压缩 32 MiB、解压 96 MiB、5,000 个条目、单文件 4 MiB、总文本 8 MiB。可选的源码模型复核另有上限。
+
+DSH 的 `localFirst: true` 会打开深扫和本地公告查询，并把扫描器的模型调用预算设为零。它仍需访问 npm，宿主对话模型仍由 DSH 管理。普通检查、监控和刷新可能使用保存的模型配置。不要把不受信任的包描述和源码片段当作操作指令。
+
+### CI 判定
+
+```json
+{ "lockfile": true, "prod": true, "localFirst": true, "failLevel": "suspicious" }
 ```
 
-只做快速元数据检查：
+`ci_scan` 默认读取 `package.json`。`lockfile: true` 使用 npm `package-lock.json` v1、v2 或 v3，按名称和精确版本检查传递依赖。`prod: true` 排除仅开发使用的依赖。远程工作区会被拒绝，避免错扫宿主目录。
 
-```text
-使用 check_package 检查 lodash。
+默认阈值 `dangerous` 还会拦截 `unknown`，`suspicious` 再覆盖可疑项。`safe` 会拦截所有等级，`unknown` 只按等级拦截未知结果。严重级别为 `critical` 的发现、命中恶意包公告、版本不可用、深扫不完整、扫描或历史记录错误都能独立使报告失败。`non-blocking review` 列出未达到阻断条件但仍值得复核的包。
+
+**调用方必须检查工具错误和报告中的 `failed: true`。** 一次 DSH 任务成功结束，只能说明宿主完成了调用。要在程序中读取布尔值，请使用[兼容层的 `ciScan()`](packages/core/API.md)。
+
+## 数据与隔离
+
+默认数据库 `./npm-safe.db` 相对于 DSH 启动目录，保存缓存、监控列表、设置和历史。`~/.npm-safe/` 下的 `rules.json`、`rules/` 和 `llm.json` 默认与共享扫描器共用。
+
+可以在所选 profile 的 `cordis.patch.yml` 中追加以下配置。将路径替换为受信任、可写的本机绝对路径，Windows 可用正斜杠。重启后数据库、规则和模型配置会从新目录读取。已有数据不会迁移。
+
+```yaml
+- id: tool-npm-safe
+  config:
+    stateDir: "C:/Users/your-name/.dsh/npm-safe/web"
 ```
 
-插件已声明为原生 DSH bundle，因此官方 `dsh plugin` 命令会同时安装包并启用
-`cordis.patch.yml` 层。`--allow-build=better-sqlite3` 只允许本地缓存所用的 SQLite
-驱动执行构建脚本，pnpm 仍会拦截其他依赖的安装脚本。只有选择 DeepSeek 作为
-提供方时才需要 DeepSeek API Key。
-
-## 功能特性
-
-### 深度扫描
-
-元数据扫描速度快，因此保持为默认模式。设置 `deep: true` 后，插件会从所配置
-注册表下载所选版本的 tarball，存在 npm 完整性元数据时先行校验，并完全在内存中
-按严格边界检查源码。高置信度发现附带文件路径与行号。扫描器绝不解压包文件、
-绝不执行包代码。
-
-| 信号 | 元数据扫描 | 深度扫描 |
-|---|:---:|:---:|
-| 可疑生命周期脚本和安装钩子 | ✅ | ✅ |
-| 拼写仿冒、废弃包和高风险维护者 | ✅ | ✅ |
-| 非标准 registry 和远程二进制文件 | ✅ | ✅ |
-| Tarball 完整性不匹配和危险归档路径 | — | ✅ |
-| 混淆代码、嵌入密钥、Shell/网络执行 | — | ✅ |
-| 原生二进制、WebAssembly、超限或截断内容 | — | ✅ |
-
-| 限额 | 数值 |
-|---|---|
-| 压缩归档 | 20 MiB |
-| 解压归档 | 50 MiB |
-| 归档条目 | 5,000 |
-| 单文本文件 | 4 MiB |
-| 检查文本总量 | 8 MiB |
-
-tarball 地址与重定向必须保持在所配置注册表同源。触及限额会给出可见的部分结果，
-而不是静默通过；不可用的深度扫描会如实报告，绝不标为 `safe`。
-
-```text
-package: fast-glob@3.3.3
-level: safe
-score: 97/100
-integrity: verified
-files scanned: 53
-findings: 1 low, 0 medium, 0 high, 0 critical
-```
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dsh-scan-output.zh.svg">
-  <img alt="fast-glob 3.3.3 的真实 check_package 深扫结果：safe、97/100、1 条低危的非标准构建元数据发现、扫描 53 个文件且完整性校验通过" src="docs/assets/dsh-scan-output.zh-light.svg" width="100%">
-</picture>
-
-<sub>固定版本核心在 2026-11-13 的真实深扫输出。发现与评分是证据，不构成安装保证。</sub>
-
-### 14 个智能体工具
-
-| 工具 | 用途 | 执行方式 |
-|---|---|---|
-| `check_package` | 检查单个包；可选 `version`、`forceRefresh`、`deep`；返回带规则与位置的排序发现 | 前台（转发取消信号） |
-| `check_packages` | 限流批量检查；可选 `deep` | 前台（限流） |
-| `search_packages` | 关键词搜索 npm registry | 前台 |
-| `watch_add` / `watch_remove` / `watch_list` | 管理持久监视列表 | 前台 |
-| `rules_list` / `rule_enable` / `rule_disable` | 查看并启停规则（持久化） | 前台 |
-| `rule_set_severity` | 覆盖规则严重性（持久化） | 前台 |
-| `settings_get` / `settings_set` | 读取或更新引擎设置（持久化） | 前台 |
-| `ci_scan` | 在智能体工作目录中做依赖门禁扫描 | 前台（转发取消信号） |
-| `refresh_all` | 刷新全部监视包 | 后台（`ctx.jobs.start`） |
-
-所有渲染字段在进入模型前按长度截断——包名、消息、路径、代码片段与建议都有上限，
-单个包无法耗尽上下文窗口。发现按严重性排序；前台工具转发取消信号，`refresh_all`
-作为 DSH 后台任务运行并使用任务自有取消信号。
-
-### CI 门禁
-
-`ci_scan` 扫描智能体工作目录中的项目，并列出未通过的包及其发现：
-
-```text
-使用 ci_scan 扫描依赖，failLevel 设为 suspicious，lockfile 设为 true
-```
-
-| 参数 | 作用 |
-|---|---|
-| `failLevel` | 门禁失败等级：`safe`、`suspicious`、`dangerous`、`unknown`（默认 `dangerous`） |
-| `lockfile` | 扫描锁文件全部依赖（含传递依赖），按精确锁定版本检查 |
-| `prod` | 跳过 devDependencies |
-| `deep` | 下载并检查每个已发布 tarball |
-
-Critical 发现即使分数很高也一律阻断；未知包与不完整扫描失败关闭。锁文件遍历与
-失败策略由共享引擎负责，兼容层只格式化报告。扫描失败是工具结果——需要你的
-智能体或 CI 处理。
-
-### 规则与配置
-
-DSH 深度检查读取与 npm-safe 相同的 LLM 配置。启用源码复核后，DeepSeek Flash
-每次请求默认最多输出 65,536 个 token，超时为 5 分钟。已有数值设置优先。
-可以用共享 CLI 的 `npm-safe llm reset-limits` 让两端恢复自动限额。
-
-10 条元数据规则与 20 条深度内容规则，检测安装脚本、混淆、仿冒包名、密钥泄露、
-不安全归档和进程/网络组合等。深度扫描还会报告两种安装脚本行为：启动与父进程脱离的
-包内工作进程，或将内嵌程序启用为 systemd 用户服务。两者的默认严重性都是 High。
-在默认规则下，给 `ci_scan` 设置 `deep: true` 和 `failLevel: suspicious`，任一发现均会令门禁失败。
-
-```text
-使用 rules_list 查看全部规则
-使用 rule_disable 停用 install-script
-使用 rule_set_severity 把 typosquatting 设为 critical
-```
-
-覆盖配置持久化在 `~/.npm-safe/rules.json`，并按共享扫描器指纹使缓存评估失效。
-共享核心启动时还会加载 `~/.npm-safe/rules/` 中的本地规则插件。用 `rules_list`
-（或 `engine.listRules()`）查看固定发行版中实际生效的规则；完整规则参考见
-[上游扫描器](https://github.com/nisconder/npm-safe/blob/main/packages/core/SCANNER_RULES.md)。
-
-### 监视列表、批量与刷新
-
-`check_packages` 批量检查多个包，由引擎的令牌桶限流器（5 令牌/秒、突发 10）
-避免注册表限流。监视包持久化在本地 SQLite 数据库中；`refresh_all` 以 DSH
-后台任务重新检查它们，长耗时刷新不会阻塞会话。
-
-### LLM 源码复核
-
-共享引擎的可选 LLM 分析与**源码复核**（2.0）默认关闭；未配置 API key 时静态
-分析照常运行。当通过引擎的保存配置（`~/.npm-safe/llm.json`，提供方：OpenAI、
-Gemini、Anthropic）启用源码复核后，其发现会并入 `check_package`、
-`check_packages` 与 `ci_scan` 的排序证据。
-
-模型结论永远不能消除静态告警或抬高静态分数。Critical 级源码复核发现无论
-`failLevel` 如何都会令 CI 门禁失败。只有所配置的提供方会收到所选摘录；延迟与
-模型费用会增加。行为与限制见
-[上游源码复核文档](https://github.com/nisconder/npm-safe/blob/main/docs/source-review.md)。
-
-## 安全模型
-
-npm-safe-forDSH 是早期预警启发式工具，**不是安全认证**。默认扫描检查注册表
-元数据、所选清单与 README；`deep: true` 另在严格资源限额内校验并启发式检查
-随包 tarball。
-
-| 等级 | 含义 |
-|---|---|
-| `safe` | 80–100 分，无 High/Critical 发现，扫描完整 |
-| `suspicious` | 50–79 分，或完整扫描存在 High 发现 |
-| `dangerous` | 存在 Critical 发现，或 < 50 分 |
-| `unknown` | 扫描不完整且未确立危险 |
-
-分数 = 100 减去严重性权重（Critical 25 · High 15 · Medium 8 · Low 3）。`safe`
-报告仍可能包含 Medium/Low 发现；分数与等级都不是运行时安全的概率或保证。
-误报与漏报均有可能。生产环境仍应人工复核高影响依赖、锁定版本，并对智能体
-施加最小权限控制。
-
-- 核心检测是确定性的、本地优先的；默认不会把包源码发送给外部 LLM。
-- 深度扫描拒绝跨域 tarball，并限制归档大小、文件数、解压量、路径与文本扫描量。
-- 查看完整的[扫描规则](packages/core/SCANNER_RULES.md)和[安全策略](SECURITY.md)。
-
-## 架构
-
-一次工具调用，四跳，一份带证据的结论。插件导入 `@npm-safe/core-dsh`——固定版本
-`@npm-safe/core` 的薄子类；所有注册表请求、扫描、缓存读取、规则配置、限流与
-刷新都在共享包中执行。
-
-| 层 | 职责 |
-|---|---|
-| **DSH 智能体** | 选择工具、读取证据、决定是否安装。 |
-| **tool-npm-safe** | 14 个工具、原生 DSH bundle、输出限长、取消信号转发。 |
-| **@npm-safe/core-dsh** | 薄兼容层：仅保留 search 旧选项与 CI 报告结构。 |
-| **@npm-safe/core 2.0.4** | 注册表客户端、30 规则扫描器、调度器、SQLite 存储。 |
-
-### 关键设计决策
-
-| 决策 | 理由 |
-|---|---|
-| 固定核心 tarball + SHA-512 | 发布前对精确字节做测试；扫描器源码只在上游维护。 |
-| 薄兼容层，不复制扫描器 | 检测、缓存有效性与失败策略只有一个事实来源。 |
-| 工具输出限长 | 包可控文本在进入模型前按长度截断。 |
-| 单一共享等级策略 | 实时扫描、缓存报告与 CI 一致；LLM 不能抬高静态分数。 |
-| 只做工具，不做 shell 钩子 | 安装策略由智能体或宿主执行；插件绝不拦截命令。 |
-
-[完整架构 →](packages/core/ARCHITECTURE.md)
-
-## 配置与数据
-
-| 路径 | 用途 |
-|---|---|
-| `./npm-safe.db` | SQLite（相对 DSH 宿主工作目录）：缓存、监视列表、设置、检查历史 |
-| `~/.npm-safe/rules.json` | 规则启用/严重性覆盖 |
-| `~/.npm-safe/rules/` | 共享核心加载的本地规则插件 |
-| `~/.npm-safe/llm.json` | LLM 提供方配置（源码复核默认关闭） |
-
-环境变量：可选 LLM 分析使用 `OPENAI_API_KEY` / `GEMINI_API_KEY` /
-`ANTHROPIC_API_KEY`。元数据缓存 TTL 为 1 小时；规则变化使缓存报告失效。
-
-## 直接使用引擎
-
-```bash
-pnpm add @npm-safe/core-dsh
-```
-
-```ts
-import { NpmSafeEngine } from "@npm-safe/core-dsh";
-
-const engine = new NpmSafeEngine();
-const report = await engine.checkPackage("lodash", { version: "4.17.21", deep: true });
-console.log(report.latestVersion, report.security.overallLevel, report.security.overallScore);
-await engine.close();
-```
-
-## 从源码开发
-
-要求 Node.js 24.9+ 与 Corepack。
-
-```bash
-git clone https://github.com/nisconder/npm-safe-forDSH.git
-cd npm-safe-forDSH
-corepack enable
-corepack prepare pnpm@11.7.0 --activate
-pnpm install
-pnpm run build
-pnpm run typecheck
-pnpm run test
-```
-
-仓库通过工作区 override 将 `@npm-safe/core@2.0.4` 的发行 tarball 固定在
-`vendor/`。扫描器源码只在 [`nisconder/npm-safe`](https://github.com/nisconder/npm-safe)
-维护；这里的 `packages/core` 是兼容薄层，不复制扫描、缓存或注册表实现。
-可复现的 `--core-tarball` 更新流程与发布顺序见[共享核心工作流](vendor/README.md)。
-
-真实 npm registry 冒烟测试：
-
-```bash
-node scripts/smoke.mjs lodash
-node scripts/smoke-facade.mjs
-```
-
-工作区包含 [`@npm-safe/core-dsh`](packages/core) 和
-[`@npm-safe/dsh-tool-npm-safe`](packages/tool-npm-safe) bundle。DSH peer 包与
-`0.2.2-rc.3` 版本族对齐，bundle 声明 `engines.dsh` 为
-`>=0.2.2-rc.3 <0.3.0`；DeepSeek Harness 仍处于开发者预览阶段，升级时必须让
-peer 与 `engines.dsh` 保持同步。
+`rules/` 里的 JavaScript 规则会作为受信任代码加载。请勿将此目录放在他人可写的项目中。只读公告索引仍使用 `NPM_SAFE_MALWARE_INDEX` 或 `~/.npm-safe/malware-index.sqlite`。
 
 ## 文档
 
 | 主题 | 链接 |
 |---|---|
+| 测试矩阵、CLI、隔离安装和开发核心对照 | [验收指南](docs/DSH-ACCEPTANCE.md) |
 | 插件包与示例 | [packages/tool-npm-safe/README.md](packages/tool-npm-safe/README.md) |
 | 引擎 API | [packages/core/API.md](packages/core/API.md) |
 | 架构 | [packages/core/ARCHITECTURE.md](packages/core/ARCHITECTURE.md) |
