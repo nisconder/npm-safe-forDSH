@@ -7,6 +7,7 @@
 - 默认执行 `pnpm run gauntlet --rounds 2`。它使用仓库锁定的宿主和本机 SQLite 绑定，离线构建、校验、运行测试并比较重复打包的字节。
 - `--candidate-cache DIR` 在每个临时宿主中实际安装候选包。`--trial-core FILE` 再对照一份受信任的开发核心。两者都需要准备好的离线缓存。
 - 有受信任的本地扫描器源码时，可以先运行 `pnpm run pack:trial-core ../npm-store`。将输出的 `.input.tgz` 作为 `--trial-core` 输入。DSH 安装时请选择验收输出 `trial/` 内的插件包。
+- 同时指定 `--cli` 和 `--trial-core` 时，每轮还会在同一个临时 profile 中切换到试用版、切回发布核心版并移除，检查缓存、设置、关注列表与卸载结果。
 - `--cli DIR` 使用独立目录中已安装的官方 DSH。`--web` 只开放本机随机端口，验证匿名访问被拒、会话执行和事件历史。`--live-registry` 单独允许读取 `is-number@7.0.0` 的元数据和归档。
 - 成功后查看输出目录里的 `gauntlet-report.json` 和 `SHA512SUMS`。开发核心包位于 `trial/`，不参与发布。使用 Web 时选择 Standard。更换或移除插件前先退出该 profile 的 DSH 进程。
 
@@ -164,6 +165,25 @@ checks attribution and transport. It provides no estimate of detection accuracy 
 For quick iteration, `pnpm run test:host --dev-core DIR` or
 `pnpm run test:profile --dev-core DIR` can link a compiled scanner directory
 directly. Linked development checks cannot verify release bytes.
+
+### Upgrade and rollback
+
+Using both `--cli` and `--trial-core` adds a round trip on the same
+disposable profile in each round. To repeat just this test against the
+comparison output after building the adapters, run the following command.
+
+```sh
+pnpm run test:upgrade ./fixtures/cli --candidate-cache ./fixtures/store --trial-core ./fixtures/core.tgz --verify-packs ./release-assets/comparison
+```
+
+The official CLI installs the pinned candidate, replaces it with the trial,
+and replaces the trial with the pinned candidate again. Each step verifies
+the installed files and starts a new process. All three share a scanner
+database. Saved settings and watches must survive. The second and third
+checks reuse cached metadata without `forceRefresh`. An immutable synthetic
+tarball keeps its original integrity value between processes. Each result
+must agree with its fresh-install control. Finally the CLI removes the plugin
+and the test confirms the original profile configuration and retained data.
 
 ## Read the result
 

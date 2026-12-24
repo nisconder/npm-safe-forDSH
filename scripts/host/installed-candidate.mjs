@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { constants, copyFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -48,7 +48,13 @@ export function verifyCandidate(dir, scratch, announce = false, binding = proces
   assert.equal(realpathSync(createRequire(join(core, 'package.json')).resolve('better-sqlite3/package.json')),
     realpathSync(join(sqlite, 'package.json')))
   mkdirSync(dirname(join(sqlite, native)), { recursive: true })
-  copyFileSync(join(dirname(binding), native), join(sqlite, native), constants.COPYFILE_EXCL)
+  const source = join(dirname(binding), native)
+  const target = join(sqlite, native)
+  if (existsSync(target)) {
+    assert.ok(readFileSync(local(dir, target)).equals(readFileSync(source)), 'Unexpected native binding on upgrade')
+  } else {
+    copyFileSync(source, target, constants.COPYFILE_EXCL)
+  }
   if (announce) console.log('Verified ' + Object.keys(checksums).length + ' installed candidate files')
 }
 

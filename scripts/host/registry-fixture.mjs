@@ -2,18 +2,25 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 
 function archive(root, manifest, files) {
+  // The same synthetic registry release must serve identical bytes across
+  // DSH restarts. Re-running tar would embed a new mtime and invalidate SRI.
+  const key = createHash('sha256').update(JSON.stringify([manifest, files])).digest('hex')
+  const snapshot = join(root, 'fixture-' + key + '.tgz')
+  if (existsSync(snapshot)) return readFileSync(snapshot)
   const dir = mkdtempSync(join(root, 'archive-'))
   mkdirSync(join(dir, 'package'))
   writeFileSync(join(dir, 'package/package.json'), JSON.stringify(manifest))
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, 'package', name), text)
   // npm packs regular files. Do not synthesize an extra package/ directory member.
   const entries = ['package.json', ...Object.keys(files)].map(name => 'package/' + name)
-  return execFileSync('tar', ['-czf', '-', '-C', dir, ...entries])
+  const bytes = execFileSync('tar', ['-czf', '-', '-C', dir, ...entries])
+  writeFileSync(snapshot, bytes, { flag: 'wx' })
+  return bytes
 }
 
 export function createIndex() {
@@ -44,6 +51,8 @@ export async function verifyScannerControl(call) {
   const enabled = rules.value.includes(id + ' [enabled]')
   const result = await call('check_package', { name: 'fixture-placeholder', localFirst: true })
   assert.equal(result.isError, false, result.error?.message)
+  assert.equal(result.value.deepScanStatus, 'complete', JSON.stringify(result.value))
+  assert.equal(result.value.integrityVerified, true)
   const finding = result.value.findings.find(row => row.ruleId === id)
   if (enabled) {
     assert.deepEqual(finding?.context, { dependencyShape: 'filler-log', dependencyCount: 2 })

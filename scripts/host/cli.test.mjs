@@ -16,6 +16,7 @@ import { createIndex } from './registry-fixture.mjs'
 const root = process.cwd()
 const home = process.env.DSH_HOME
 const cache = process.env.TEST_CANDIDATE_CACHE
+const upgrade = process.env.TEST_UPGRADE === '1'
 assert.equal(realpathSync(homedir()), realpathSync(root), 'Run with pnpm run test:cli')
 assert.equal(realpathSync(join(root, 'host')), realpathSync(import.meta.dirname))
 assert.equal(home, join(root, '.dsh'))
@@ -77,12 +78,7 @@ function install(profile) {
   return dir
 }
 
-test('the real CLI selects the packed layer, dispatches through the booted profile and removes it', () => {
-  assert.equal(dsh('--version').trim(), cli.version)
-  const profile = 'npm-safe-e2e'
-  const dir = install(profile)
-  assert.deepEqual(read(join(dir, 'package.json')).dsh.profile.bundles, [name])
-  assert.match(dsh('--profile', profile, '--dump-config'), /@npm-safe\/dsh-tool-npm-safe/)
+function probeServices(dir) {
   const services = ['llm', 'session-store', 'session-data-persisted', 'session-projection', 'system-prompt',
     'fs-local', 'working-directory', 'working-directory-context', 'tools', 'tool-registry-native',
     'agent', 'jobs-local', 'agent-loop', 'user-approval']
@@ -91,6 +87,63 @@ test('the real CLI selects the packed layer, dispatches through the booted profi
     copyFileSync(join(import.meta.dirname, file), join(dir, file))
   }
   insert.push({ id: 'e2e-probe', name: './cli-probe.mjs' })
+  return insert
+}
+
+if (upgrade) test('DSH replaces the plugin twice and preserves a profile across restarts', () => {
+  assert.ok(cache)
+  const profile = 'npm-safe-upgrade'
+  const dir = join(home, 'profiles', profile)
+  initProfile(dir, [])
+  appendFileSync(join(dir, 'pnpm-workspace.yaml'), '\noffline: true\nignoreScripts: true\n')
+  const config = () => dsh('--profile', profile, '--dump-config')
+  const before = config()
+  const stateDir = join(root, 'profile state', 'shared')
+  const db = join(stateDir, 'npm-safe.db')
+  assert.equal(existsSync(db), false)
+  const folder = join(root, 'candidate files')
+  mkdirSync(folder)
+  const patch = join(dir, 'cordis.patch.yml')
+  const original = readFileSync(patch)
+  const old = join(root, 'baseline')
+  const observed = []
+  for (const [index, source] of [old, root, old].entries()) {
+    const { version } = read(join(source, 'expected-install.json'))
+    const file = 'npm-safe-dsh-tool-npm-safe-' + version + '.tgz'
+    if (index < 2) copyFileSync(join(source, 'candidate.tgz'), join(folder, file))
+    dsh('plugin', '--profile', profile, 'add', './candidate files/' + file, '--offline', '--ignore-scripts')
+    verifyCandidate(dir, source, true)
+    assert.deepEqual(read(join(dir, 'package.json')).dsh.profile.bundles, [name])
+    assert.ok(config().includes(name))
+    writeFileSync(patch, JSON.stringify([
+      { id: 'tool-npm-safe', config: { stateDir } }, { insert: probeServices(dir) },
+    ]))
+    const step = 'switch-' + index
+    const output = dsh('--profile', profile, step)
+    const evidence = JSON.parse(output.match(/^DSH_SWITCH_PASSED (.+)$/m)?.[1] ?? '{}')
+    assert.equal(evidence.step, step)
+    const control = output.match(/^DSH_STRUCTURAL_CONTROL (absent|filler-log 2)/m)?.[1]
+    assert.ok(control)
+    observed.push(control)
+    assert.ok(existsSync(db))
+    console.log('DSH_SWITCH ' + JSON.stringify({ ...evidence, version, control, setting: 'persisted', watch: 'fixture-paper' }))
+    writeFileSync(patch, original)
+  }
+  assert.equal(observed[0], observed[2])
+  dsh('plugin', '--profile', profile, 'remove', name)
+  assert.equal(config(), before)
+  assert.ok(!existsSync(join(dir, 'node_modules', name, 'package.json')))
+  assert.ok(existsSync(db), 'Removal must not delete user data')
+  console.log('DSH_SWITCH_REMOVED profile restored, scanner state retained')
+})
+
+if (!upgrade) test('the real CLI selects the packed layer, dispatches through the booted profile and removes it', () => {
+  assert.equal(dsh('--version').trim(), cli.version)
+  const profile = 'npm-safe-e2e'
+  const dir = install(profile)
+  assert.deepEqual(read(join(dir, 'package.json')).dsh.profile.bundles, [name])
+  assert.match(dsh('--profile', profile, '--dump-config'), /@npm-safe\/dsh-tool-npm-safe/)
+  const insert = probeServices(dir)
   writeFileSync(join(dir, 'cordis.patch.yml'), JSON.stringify([{ insert }]))
   const output = dsh('--profile', profile)
   assert.match(output, /DSH_NATIVE_SCAN_PASSED/)
@@ -210,7 +263,7 @@ const stock = Object.keys(PROFILE_TEMPLATES).filter(p => PROFILE_TEMPLATES[p].bu
 assert.ok(stock.includes('web') && stock.includes('headless'))
 if (process.env.TEST_SDK) assert.ok(stock.includes('sdk') && stock.includes('sdk-preset'), 'Both SDK profiles are required')
 if (process.env.TEST_ACP) assert.ok(stock.includes('acp'), 'This CLI has no ACP profile')
-for (const profile of stock) test('stock profile loads the bundle and restores its original configuration: ' + profile, async () => {
+for (const profile of upgrade ? [] : stock) test('stock profile loads the bundle and restores its original configuration: ' + profile, async () => {
   const baseline = dsh('--profile', profile, '--dump-config')
   for (const id of ['dsh-tools', 'dsh-working-directory', 'dsh-jobs-local']) {
     assert.ok(baseline.includes('@deepseek-ai/' + id), profile + ' must provide ' + id)

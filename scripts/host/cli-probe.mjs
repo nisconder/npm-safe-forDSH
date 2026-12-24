@@ -26,7 +26,8 @@ async function run(ctx) {
   const program = ctx.cmdlineArgs.get().includes('ptc')
   if (!program) assert.equal(ctx.tools.getAll().length, 14)
   ctx.jobs.attachController('cli-test')
-  const agent = await ctx.agentLoop.create('profile-test', {}, { cwd: project })
+  const step = ctx.cmdlineArgs.get().find(arg => /^switch-[012]$/.test(arg))
+  const agent = await ctx.agentLoop.create(step ?? 'profile-test', {}, { cwd: project })
   let count = 0
   async function call(name, args = {}) {
     const batch = await ctx.tools.execute({
@@ -39,6 +40,27 @@ async function run(ctx) {
   ctx.on('approval/request', async () => answer)
   agent.session.append('turn/start', { turn: 1 })
   try {
+    if (step) {
+      const watch = { name: 'fixture-paper' }
+      const setting = { key: 'test.upgrade' }
+      if (step === 'switch-0') {
+        assert.equal((await call('watch_list')).value, '(empty)')
+        assert.equal((await call('settings_get', setting)).value, 'test.upgrade=(unset)')
+        answer = 'allowed-once'
+        assert.equal((await call('settings_set', { ...setting, value: 'persisted' })).isError, false)
+        assert.equal((await call('watch_add', watch)).value, 'Watched fixture-paper')
+        answer = 'rejected'
+      }
+      assert.equal((await call('settings_get', setting)).value, 'test.upgrade=persisted')
+      assert.match((await call('watch_list')).value, /fixture-paper/)
+      const start = registry.requests.length
+      await verifyScannerControl(call)
+      const requests = registry.requests.slice(start)
+      assert.equal(requests.includes('fixture-placeholder'), step === 'switch-0', 'Expected shared metadata cache')
+      assert.deepEqual(registry.unexpected, [])
+      console.log('DSH_SWITCH_PASSED ' + JSON.stringify({ step, requests }))
+      return
+    }
     if (program) {
       const nested = await call('run_code', { description: 'Verify local scan and approval handling', code: [
         'const r = await tools.check_package({name: "fixture-worker", version: "1.0.0", localFirst: true})',

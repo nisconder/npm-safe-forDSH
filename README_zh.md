@@ -42,6 +42,8 @@ dsh --profile web --dump-config
 
 在输出中确认有 `@npm-safe/dsh-tool-npm-safe`，重启已有会话或运行 `dsh --profile web`。`--allow-build=better-sqlite3` 允许 SQLite 原生驱动的构建步骤，请先核对你的安装策略。隔离验收禁用了安装脚本并复用同版本本机绑定，未验证首次编译。若使用独立的 `-trial.` 试用包，将上面的文件路径换成试用包路径。两者占用同一个插件名，建议分开测试。
 
+如需[升级和回退测试](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback)，每次替换前先退出该 profile 的 DSH 进程。验收会复用同一个临时数据库，检查设置和关注列表，并对比切换前后的扫描结果。
+
 Web 端请选择 **Standard**。Chat 预设只允许网页搜索与抓取工具。配置会话模型后，可以试用这条请求。
 
 > 用 check_package 检查 is-number 的 7.0.0 版本。设置 localFirst 为 true，报告版本、压缩包完整性、检查覆盖范围和未解决的问题。不要安装。

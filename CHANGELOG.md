@@ -7,6 +7,7 @@
 - Support packed installation in DSH 0.2.2-rc.3, 0.3.0-rc.4, 0.3.0-rc.5 and
   0.4.0-alpha.1. Add a repeatable [acceptance suite](docs/DSH-ACCEPTANCE.md)
   covering the SDK, plugin manager, CLI, Web, headless, ACP and programmatic tools.
+  Compare both clean installs and round-trip upgrades with cached metadata.
 - Preserve file, startup, coverage, integrity and advisory evidence in DSH.
   Add local-first deep checks with a zero-call scanner review budget.
 - Use the agent's selected local project for CI. Report independent blocking

@@ -23,7 +23,7 @@ const path = { type: 'string' }
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    cli: path, profile: flag, 'verify-packs': path, 'dev-core': path, 'trial-core': path,
+    cli: path, profile: flag, upgrade: flag, 'verify-packs': path, 'dev-core': path, 'trial-core': path,
     'candidate-cache': path, 'live-registry': flag, ptc: flag, headless: flag, sdk: flag, acp: flag, web: flag,
   },
 })
@@ -34,6 +34,11 @@ for (const key of ['live-registry', 'ptc', 'headless', 'sdk', 'acp', 'web']) {
   if (args[key] !== undefined) assert.ok(cli && args[key], '--' + key + ' requires --cli <host-dir>')
 }
 const profile = cli || args.profile
+if (args.upgrade) {
+  assert.ok(cli && args['trial-core'] && args['candidate-cache'], 'Upgrade needs --cli, --trial-core and --candidate-cache')
+  assert.ok(!['headless', 'acp', 'ptc', 'web', 'sdk', 'live-registry'].some(key => args[key]),
+    'The offline upgrade check runs its own CLI profile')
+}
 const cache = args['candidate-cache']
 assert.ok(cache !== '' && args['trial-core'] !== '', 'Expected a cache directory and a trial file when specified')
 if (args['trial-core'] !== undefined) {
@@ -57,20 +62,20 @@ function link(name, source = join(hostDir, 'node_modules', name)) {
   symlinkSync(realpathSync(source), target, 'junction')
 }
 
-async function expectInstall(local, release, trial) {
+async function expectInstall(local, release, trial, dir = scratch) {
   const checksums = {}
   const record = (prefix, entries) => {
     for (const [key, bytes] of entries) {
       checksums[prefix + '/' + key.slice('package/'.length)] = createHash('sha512').update(bytes).digest('hex')
     }
   }
-  record(local.name, readEntries(gunzipSync(readFileSync(join(scratch, 'candidate.tgz')), { maxOutputLength: 50 * 1024 * 1024 })))
+  record(local.name, readEntries(gunzipSync(readFileSync(join(dir, 'candidate.tgz')), { maxOutputLength: 50 * 1024 * 1024 })))
   if (!trial) {
     const archive = await readCoreArchive(join(root, 'vendor', release.filename))
     assert.equal(archive.integrity, release.integrity)
     record(release.name, archive.entries)
   }
-  writeFileSync(join(scratch, 'expected-install.json'), JSON.stringify({
+  writeFileSync(join(dir, 'expected-install.json'), JSON.stringify({
     name: local.name, version: local.version, scanner: trial?.pkg.version ?? release.version,
     trial: trial?.source, checksums,
   }))
@@ -104,13 +109,24 @@ try {
   const local = (profile || cache) && packCandidate(scratch, pair, trial)
   if (trial) console.log('PRIVATE TRIAL: ' + trial.pkg.version + ' (not a release verification)')
   if (cache) await expectInstall(local, release, trial)
-  if (args['verify-packs'] !== undefined) {
-    const archives = archiveNames(pair, local)
+  function verifyPacks(dir, candidate, staged) {
+    if (staged === undefined) return
+    const archives = archiveNames(pair, candidate)
     for (const [file, filename] of archives) {
-      const expected = readFileSync(resolve(args['verify-packs'], filename))
-      assert.ok(readFileSync(join(scratch, file)).equals(expected), 'Package changed since staging: ' + filename)
+      const expected = readFileSync(resolve(staged, filename))
+      assert.ok(readFileSync(join(dir, file)).equals(expected), 'Package changed since staging: ' + filename)
     }
     console.log('Verified identical bytes for ' + archives.length + ' staged archives')
+  }
+  const staged = args['verify-packs']
+  verifyPacks(scratch, local, args.upgrade && staged ? join(staged, 'trial') : staged)
+  if (args.upgrade) {
+    const base = join(scratch, 'baseline')
+    mkdirSync(base)
+    for (const pack of ['core.tgz', 'tool-npm-safe.tgz']) copyFileSync(join(scratch, pack), join(base, pack))
+    const original = packCandidate(base, pair)
+    await expectInstall(original, release, undefined, base)
+    verifyPacks(base, original, staged)
   }
   const source = realpathSync(dev ?? join(root, 'packages/core/node_modules', release.name))
   const scanner = readJson(join(source, 'package.json'))
@@ -169,6 +185,7 @@ try {
   if (args.sdk) env.TEST_SDK = '1'
   if (args.acp) env.TEST_ACP = '1'
   if (args.web) env.TEST_WEB = '1'
+  if (args.upgrade) env.TEST_UPGRADE = '1'
   execFileSync(process.execPath, ['--test', '--test-reporter=spec', join(hostRoot, suite)], {
     cwd: scratch, stdio: 'inherit', env, timeout: cli ? 360_000 : 90_000,
   })

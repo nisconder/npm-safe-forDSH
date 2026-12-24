@@ -48,7 +48,7 @@ const env = { ...process.env, NO_COLOR: '1', NPM_SAFE_NO_UPDATE_CHECK: '1' }
 delete env.FORCE_COLOR
 const scratch = mkdtempSync(join(tmpdir(), 'npm-safe-gauntlet-'))
 const artifacts = join(scratch, 'staged')
-const trials = join(scratch, 'trial')
+const trials = join(artifacts, 'trial')
 const hostsToTest = [
   ['host', []],
   ['profile', ['--profile']],
@@ -68,6 +68,31 @@ const sessions = hostsToTest.flatMap(([stage, flags]) => {
   if (trialPath) both.push([stage + '-trial', [...base, '--trial-core', resolve(trialPath)]])
   return both
 })
+if (args.cli && trialPath) sessions.push(['upgrade', [
+  '--upgrade', '--cli', resolve(args.cli), ...install, '--trial-core', resolve(trialPath),
+]])
+
+// Compare reuse of one profile with the two fresh installations from this round.
+function upgradeSummary(output, round) {
+  const cli = stages.find(row => row.stage === 'cli' && row.round === round)
+  const trial = stages.find(row => row.stage === 'cli-trial' && row.round === round)
+  assert.ok(cli && trial)
+  assert.match(output, /^DSH_SWITCH_REMOVED profile restored, scanner state retained/m)
+  const path = [...output.matchAll(/^DSH_SWITCH (.+)$/gm)].map(([, json]) => JSON.parse(json))
+  const files = [...output.matchAll(/^Verified (\d+) installed candidate files/gm)].map(m => Number(m[1]))
+  assert.equal(path.length, 3)
+  assert.equal(files.length, 3)
+  for (const [index, expected] of [cli, trial, cli].entries()) {
+    const step = path[index]
+    assert.equal(step.step, 'switch-' + index)
+    assert.equal(step.version, expected.plugin)
+    assert.equal(step.control, expected.structuralControl, 'Cached result differs from a clean installation')
+    assert.equal(files[index], expected.installedFiles)
+    step.installedFiles = files[index]
+    step.scanner = expected.scanner
+  }
+  return { dsh: cli.dsh, cordis: cli.cordis, transitions: path, profileRestored: true, stateRetained: true }
+}
 
 function run(stage, argv, round) {
   console.log('\n== ' + stage + (round ? ' (' + round + '/' + rounds + ')' : '') + ' ==')
@@ -87,7 +112,9 @@ function run(stage, argv, round) {
     assert.equal(suites.length, 2, 'Expected both unit suites with no skipped tests')
     record.pass = suites.reduce((count, match) => count + Number(match[1]), 0)
   }
-  if (round) {
+  if (stage === 'upgrade') {
+    Object.assign(record, upgradeSummary(result.stdout, round))
+  } else if (round) {
     const versions = result.stdout.match(/^DSH (\S+), plugin (\S+), shared scanner (\S+)/m)
     record.dsh = versions?.[1]
     record.plugin = versions?.[2]
@@ -178,6 +205,7 @@ try {
       install: args['candidate-cache'] ? 'single-pack-offline-existing-native-binding' : 'paired-packs-linked-scanner',
       headless: true, sdk: true, sdkPreset: true, acp: true, ptc: true,
       web: args.web ? 'loopback-http-auth-and-session-controller' : 'configuration-only',
+      upgrade: !!trialPath,
       liveRegistry: !!args['live-registry'], provider: 'scripted',
     } : null,
   }

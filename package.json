@@ -14,6 +14,7 @@
     "check:core": "node scripts/use-core-tarball.mjs --check && node --test scripts/core-archive.test.mjs",
     "test:host": "node scripts/test-packed.mjs",
     "test:profile": "node scripts/test-packed.mjs --profile",
+    "test:upgrade": "node scripts/test-packed.mjs --upgrade --cli",
     "test:cli": "node scripts/test-packed.mjs --cli"
   },
   "devDependencies": { "@npm-safe/core-dsh": "workspace:^" },

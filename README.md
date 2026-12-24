@@ -43,6 +43,8 @@ Look for `@npm-safe/dsh-tool-npm-safe` in the configuration. Restart the profile
 
 For a private `-trial.` archive, substitute its path. Both variants use the same plugin name. Keep them in separate test profiles.
 
+For a deliberate [upgrade and rollback test](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback), stop the running profile before each replacement. The acceptance suite checks that the same database can retain settings and watches across both switches.
+
 Select **Standard** in Web. The Chat preset restricts tool visibility to web search and fetch. With a conversation provider configured, try this request.
 
 > Use check_package for is-number at 7.0.0 with localFirst enabled. Report the selected version, integrity verification, scan coverage and any unresolved evidence. Do not install anything.
