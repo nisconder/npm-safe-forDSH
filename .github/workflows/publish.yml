@@ -55,6 +55,9 @@ jobs:
       - name: Exercise both packed adapters in the DSH host
         run: pnpm run test:host
 
+      - name: Install, boot and remove the bundle in a fresh DSH profile
+        run: pnpm run test:profile
+
       - name: Require the shared core release before publishing the adapters
         shell: bash
         run: |

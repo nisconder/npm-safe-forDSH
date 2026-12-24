@@ -2,7 +2,7 @@
 // No registry access, installation, credentials or user's DSH profile are needed.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -10,15 +10,18 @@ const root = resolve(import.meta.dirname, '..')
 const pnpm = process.env.npm_execpath
 assert.ok(pnpm && /pnpm\.(?:c?js|mjs)$/i.test(pnpm), 'Use pnpm run test:host after building both packages')
 // Optionally use a second, already installed testkit + peers without changing the lockfile.
-const hostDir = resolve(process.argv[2] ?? join(root, 'packages/tool-npm-safe'))
+const profile = process.argv[2] === '--profile'
+const hostDir = resolve(process.argv[profile ? 3 : 2] ?? join(root, 'packages/tool-npm-safe'))
 const scratch = mkdtempSync(join(tmpdir(), 'npm-safe-dsh-'))
-const modules = join(scratch, 'node_modules')
+// A profile has to resolve the actual installation, with no unpacked fallback above it.
+const hostRoot = profile ? join(scratch, 'host') : scratch
+const modules = join(hostRoot, 'node_modules')
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'))
 
 function pack(folder, name) {
   const archive = join(scratch, folder + '.tgz')
   execFileSync(process.execPath, [pnpm, '--dir', 'packages/' + folder, 'pack', '--out', archive], { cwd: root })
-  const dest = join(modules, name)
+  const dest = join(profile ? join(scratch, 'inspect') : modules, name)
   mkdirSync(dest, { recursive: true })
   execFileSync('tar', ['-xzf', archive, '-C', dest, '--strip-components=1'])
   const pkg = readJson(join(dest, 'package.json'))
@@ -42,25 +45,38 @@ try {
   assert.equal(facade.dependencies[release.name], release.version)
   link(join(root, 'packages/core'), release.name)
   assert.equal(readJson(join(modules, release.name, 'package.json')).version, release.version)
-  const host = readJson(join(root, 'packages/tool-npm-safe/package.json')).devDependencies
+  const dependencies = {}
   const versions = new Set()
-  for (const name of Object.keys(host).filter(name => name.startsWith('@deepseek-ai/'))) {
+  const peers = [...Object.keys(plugin.peerDependencies), '@deepseek-ai/dsh-agent-loop-testkit',
+    '@deepseek-ai/dsh-jobs-local', '@deepseek-ai/dsh-user-approval']
+  if (profile) peers.push('@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-plugin-manager')
+  for (const name of peers) {
     link(hostDir, name)
-    if (name.startsWith('@deepseek-ai/dsh-')) versions.add(readJson(join(modules, name, 'package.json')).version)
+    dependencies[name] = readJson(join(modules, name, 'package.json')).version
+    if (name.startsWith('@deepseek-ai/dsh-')) versions.add(dependencies[name])
   }
   assert.equal(versions.size, 1, 'DSH testkit and peers must belong to a single release')
   console.log(`DSH ${[...versions][0]}, plugin ${plugin.version}, shared scanner ${release.version}`)
-  for (const file of ['host.test.mjs', 'registry-fixture.mjs']) {
-    copyFileSync(join(root, 'scripts/host', file), join(scratch, file))
+  if (profile) {
+    writeFileSync(join(hostRoot, 'package.json'), JSON.stringify({
+      name: 'npm-safe-test-host', private: true, version: [...versions][0], dependencies,
+    }))
+  }
+  const suite = profile ? 'profile.test.mjs' : 'host.test.mjs'
+  for (const file of [suite, 'registry-fixture.mjs']) {
+    copyFileSync(join(root, 'scripts/host', file), join(hostRoot, file))
   }
   const env = {
     HOME: scratch, USERPROFILE: scratch, TMP: scratch, TEMP: scratch, TMPDIR: scratch,
     NPM_SAFE_NO_UPDATE_CHECK: '1', NPM_SAFE_MALWARE_INDEX: join(scratch, 'index.sqlite'),
+    DSH_HOME: join(scratch, '.dsh'), DSH_TELEMETRY_DISABLED: '1', TEST_PNPM: pnpm,
+    XDG_CONFIG_HOME: join(scratch, 'config'), XDG_CACHE_HOME: join(scratch, 'cache'),
+    LOCALAPPDATA: join(scratch, 'Local'), APPDATA: join(scratch, 'Roaming'),
   }
   for (const key of ['PATH', 'SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR', 'LANG']) {
     if (process.env[key]) env[key] = process.env[key]
   }
-  execFileSync(process.execPath, ['--test', '--test-reporter=spec', 'host.test.mjs'], {
+  execFileSync(process.execPath, ['--test', '--test-reporter=spec', join(hostRoot, suite)], {
     cwd: scratch, stdio: 'inherit', env, timeout: 90_000,
   })
 } finally {

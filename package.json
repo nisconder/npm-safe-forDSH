@@ -8,7 +8,8 @@
     "typecheck": "pnpm -r run typecheck",
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
-    "test:host": "node scripts/test-packed.mjs"
+    "test:host": "node scripts/test-packed.mjs",
+    "test:profile": "node scripts/test-packed.mjs --profile"
   },
   "devDependencies": { "@npm-safe/core-dsh": "workspace:^" },
   "repository": {
