@@ -77,11 +77,12 @@ test('DSH installs, selects, boots, scans and removes the packed bundle without 
   if (!existsSync(target)) symlinkSync(scanner, target, 'junction')
   assert.equal(realpathSync(target), scanner)
   const resolution = await createRuntimeResolution({ home, installAnchor, profile })
-  assert.deepEqual(resolution.bundlePluginWarnings, [])
+  // Version 0.2 predates per-bundle plugin warnings and tools.getAll().
+  assert.deepEqual(resolution.bundlePluginWarnings ?? [], [])
   assert.ok(resolution.localPackageNames.includes(name))
   const context = {
     name: profile.name, dir, installAnchor, cwd: root, home, patchPath: profile.patchPath,
-    startedBundles: [name], overlayPaths: [], telemetryDisabledEnv: '1',
+    startedBundles: [name], overlays: [], overlayPaths: [], telemetryDisabledEnv: '1',
   }
   const patches = readProfilePatches('dsh', context, profile)
   assert.deepEqual(composeEntries([patches]), [{ id: 'tool-npm-safe', name }])
@@ -94,7 +95,7 @@ test('DSH installs, selects, boots, scans and removes the packed bundle without 
     await host.plugin(Jobs, {})
   })
   try {
-    assert.equal(ctx.tools.getAll().length, 14)
+    assert.equal((ctx.tools.getAll?.() ?? ctx.tools.definitions()).length, 14)
     const { results } = await ctx.tools.execute({
       calls: [{ type: 'tool-call', id: 'profile-scan', name: 'check_package',
         arguments: JSON.stringify({ name: 'fixture-worker', version: '1.0.0', deep: true }) }],
