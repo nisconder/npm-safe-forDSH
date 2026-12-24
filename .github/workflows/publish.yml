@@ -43,6 +43,11 @@ jobs:
       - name: Update npm for trusted publishing
         run: npm install --global npm@12.0.2
 
+      - name: Verify the vendored release and lockfile
+        run: |
+          node scripts/use-core-tarball.mjs --check
+          node --test scripts/core-archive.test.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -63,7 +68,9 @@ jobs:
         run: |
           set -euo pipefail
           core_version=$(node -p "require('./packages/core/package.json').dependencies['@npm-safe/core']")
-          npm view "@npm-safe/core@${core_version}" version
+          expected=$(node -p "require('./vendor/core-release.json').integrity")
+          published=$(npm view "@npm-safe/core@${core_version}" dist.integrity)
+          test "$published" = "$expected"
 
       - name: Publish unpublished package versions
         shell: bash
