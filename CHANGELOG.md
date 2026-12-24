@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — 2.1.0 candidate
+
+- Pin both DSH adapters to the verified `@npm-safe/core@2.1.0` release.
+  Keep optional private scanner trials in separate archives with source digests.
+- Support packed installation in DSH 0.2.2-rc.3, 0.3.0-rc.4, 0.3.0-rc.5 and
+  0.4.0-alpha.1. Add a repeatable [acceptance suite](docs/DSH-ACCEPTANCE.md)
+  covering the SDK, plugin manager, CLI, Web, headless, ACP and programmatic tools.
+  Compare both clean installs and round-trip upgrades with cached metadata.
+- Record the [Web acceptance results](docs/acceptance/2026-12-24/README.md)
+  for workspace selection, approval prompts and tool availability after restart.
+- Clean up temporary profiles and staging files on Windows when the temporary
+  directory contains non-ASCII characters, including on Node 24.9.0.
+- Preserve file, startup, coverage, integrity and advisory evidence in DSH.
+  Add local-first deep checks with a zero-call scanner review budget.
+- Use the agent's selected local project for CI. Report independent blocking
+  conditions separately from alerts below the configured threshold.
+- Require a host decision for six mutation tools, mask sensitive settings,
+  propagate cancellation, drain active work on unload and refresh watched
+  releases even when their cached results are recent.
+- Allow operators to isolate scanner state with a per-profile `stateDir`.
+  Existing defaults and the shared read-only advisory index remain available.
+
 ## 2.0.4 - 2026-12-04
 
 - Pin the facade to `@npm-safe/core@2.0.4`. DeepSeek Flash source reviews

@@ -6,6 +6,7 @@ coverage/
 .env
 .omo/
 .codegraph/
+/.review/
 .DS_Store
 .smoke-project/
 .npm-cache/

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   NpmSafeEngine as SharedNpmSafeEngine,
+  SourceReviewBudget,
   SecurityLevel,
   Severity,
   FindingCategory,
@@ -25,6 +26,7 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
       rateLimitBurst: 100,
       rulesConfigPath: join(dir, 'rules.json'),
       llmConfigPath: join(dir, 'llm.json'),
+      malwareIndexPath: join(dir, 'missing-index.sqlite'),
       rulesDir: join(dir, 'rules'),
     })
     await writeFile(join(dir, 'package.json'), JSON.stringify({
@@ -159,7 +161,8 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === manifest.dist.tarball) return new Response(new Uint8Array(tarball))
       if (url === 'https://registry.npmjs.org/a') return Response.json({
-        ...packument, versions: { '1.0.0': { ...manifest, dist: { ...manifest.dist, integrity } } },
+        ...packument, 'dist-tags': { latest: '1.0.0' },
+        versions: { '1.0.0': { ...manifest, dist: { ...manifest.dist, integrity } } },
       })
       expect(url).toBe('https://model.example.test/v1/chat/completions')
       const body = JSON.parse(String(init?.body))
@@ -173,6 +176,19 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
     const result = await engine.checkPackage('a', { version: '1.0.0', deep: true })
     expect(budgets).toEqual([65536])
     expect(result.security.sourceReview).toMatchObject({ status: 'complete', verdict: 'benign', calls: 1 })
+    // Saved source review remains enabled, but DSH local-first requests own a zero-call budget.
+    const reviewBudget = new SourceReviewBudget({ maxCalls: 0 })
+    const local = { localFirst: true, reviewBudget }
+    const single = await engine.checkPackage('a', local)
+    const batch = await engine.checkPackages(['a'], local)
+    const ci = await engine.ciScan({ dir, ...local })
+    expect(single.security.staticScan?.contentScan?.status).toBe('complete')
+    expect(single.security.sourceReview).toMatchObject({ status: 'skipped', calls: 0, budgetExhausted: true })
+    expect(single.security.malwareAdvisories?.status).toBe('unavailable')
+    expect(batch[0].result?.security.staticScan?.contentScan?.status).toBe('complete')
+    expect(ci.packages[0].deepScanStatus).toBe('complete')
+    expect(reviewBudget.usedCalls).toBe(0)
+    expect(budgets).toEqual([65536])
   })
 
   it('deep CI carries a bundled worker finding and its source location through the facade', async () => {
@@ -266,6 +282,60 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
     })
     await expect(engine.ciScan({ dir, signal: controller.signal }))
       .rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('does not read an invalid working directory after cancellation', async () => {
+    await expect(engine.ciScan({ dir: join(dir, 'missing'), signal: AbortSignal.abort() }))
+      .rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('does not start history writes when cancellation races a successful scan', async () => {
+    const controller = new AbortController()
+    vi.spyOn(engine, 'checkPackage').mockImplementation(async () => {
+      controller.abort()
+      return safeResult()
+    })
+    const write = vi.spyOn(engine, 'recordCheckHistory')
+    await expect(engine.ciScan({ dir, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('keeps exactly one verdict per dependency and fails closed on a history write error', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ dependencies: { a: '1.0.0', b: '1.0.0' } }))
+    vi.spyOn(engine, 'checkPackage').mockImplementation(async name => ({ ...safeResult(), packageName: name }))
+    const write = vi.spyOn(engine, 'recordCheckHistory').mockRejectedValueOnce(new Error('private DB path'))
+      .mockResolvedValue(undefined)
+    const report = await engine.ciScan({ dir })
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(report.failed).toBe(true)
+    expect(report.packages).toHaveLength(report.dependencyCount)
+    expect(report.summary).toMatchObject({ errors: 1, safe: 2 })
+    expect(report.packages[0]).toMatchObject({
+      name: 'a', exists: true, level: 'safe', score: 100, failed: true, error: 'Could not record scan history',
+    })
+    expect(report.packages[1]).toMatchObject({ name: 'b', failed: false })
+    expect(JSON.stringify(report)).not.toContain('private DB path')
+  })
+
+  it('blocks an advisory match independently of severity and preserves the requested release', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ dependencies: { a: '1.0.0' } }))
+    const result = safeResult()
+    const scan = vi.spyOn(engine, 'checkPackage').mockResolvedValue({
+      ...result, security: {
+        ...result.security, reviewRoute: 'advisory',
+        malwareAdvisories: { status: 'matched', advisories: ['MAL-2099-1234'] },
+      },
+    })
+    const write = vi.spyOn(engine, 'recordCheckHistory').mockResolvedValue(undefined)
+    const report = await engine.ciScan({ dir, failLevel: SecurityLevel.Unknown })
+    expect(report.failed).toBe(true)
+    expect(report.packages[0]).toMatchObject({ advisoryStatus: 'matched', advisoryIds: ['MAL-2099-1234'] })
+    scan.mockResolvedValue({ ...result, exists: false, latestVersion: '', unavailableRelease: { version: '1.0.0' } })
+    const unavailable = await engine.ciScan({ dir, localFirst: true })
+    expect(unavailable.failed).toBe(true)
+    expect(unavailable.packages[0]).toMatchObject({ exists: false, version: '1.0.0' })
+    expect(unavailable.summary.deepIncomplete).toBe(1)
+    expect(write).toHaveBeenCalledTimes(1)
   })
 
   it('fails when the shared engine returns a different version than the lockfile requested', async () => {

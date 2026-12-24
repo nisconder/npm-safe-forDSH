@@ -43,26 +43,30 @@ jobs:
       - name: Update npm for trusted publishing
         run: npm install --global npm@12.0.2
 
+      - name: Verify the vendored release and lockfile
+        run: node scripts/use-core-tarball.mjs --check
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build all packages
-        run: pnpm run build
-
-      - name: Run tests
-        run: pnpm run test
+      - name: Verify the installed core, build, test and stage the exact DSH archives
+        shell: bash
+        run: pnpm run gauntlet --out "$RUNNER_TEMP/npm-safe-packages"
 
       - name: Require the shared core release before publishing the adapters
         shell: bash
         run: |
           set -euo pipefail
           core_version=$(node -p "require('./packages/core/package.json').dependencies['@npm-safe/core']")
-          npm view "@npm-safe/core@${core_version}" version
+          expected=$(node -p "require('./vendor/core-release.json').integrity")
+          published=$(npm view "@npm-safe/core@${core_version}" dist.integrity)
+          test "$published" = "$expected"
 
       - name: Publish unpublished package versions
         shell: bash
         run: |
           set -euo pipefail
+          (cd "$RUNNER_TEMP/npm-safe-packages" && sha512sum --check SHA512SUMS)
           for package_dir in packages/core packages/tool-npm-safe; do
             package_name=$(node -p "require('./${package_dir}/package.json').name")
             package_version=$(node -p "require('./${package_dir}/package.json').version")
@@ -71,8 +75,7 @@ jobs:
             else
               package_slug="${package_name//@/}"
               package_slug="${package_slug//\//-}"
-              tarball_path="${RUNNER_TEMP}/${package_slug}-${package_version}.tgz"
-              pnpm --dir "${package_dir}" pack --out "${tarball_path}"
+              tarball_path="${RUNNER_TEMP}/npm-safe-packages/${package_slug}-${package_version}.tgz"
               npm publish "${tarball_path}"
             fi
           done

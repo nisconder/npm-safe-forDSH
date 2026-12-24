@@ -2,8 +2,7 @@
  * T12 — Plugin tool-level tests (network-free, engine stubbed).
  *
  * The plugin's `apply()` constructs `new NpmSafeEngine()` internally with no
- * injection seam, so we mock the `@npm-safe/core` module entirely.  No real
- * engine, no better-sqlite3, no network, no DEEPSEEK_API_KEY.
+ * injection seam. Keep the real evidence projection and stub only the engine.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
@@ -92,7 +91,7 @@ const mock = vi.hoisted(() => {
       summary: { safe: 0, suspicious: 0, dangerous: 0, unknown: 0, errors: 0 },
       packages: [],
     }))
-    refreshAll = vi.fn(async () => true)
+    refreshPackage = vi.fn(async () => true)
     close = vi.fn()
 
     constructor() {
@@ -103,7 +102,8 @@ const mock = vi.hoisted(() => {
   return { FakeNpmSafeEngine, instances }
 })
 
-vi.mock('@npm-safe/core-dsh', () => ({
+vi.mock('@npm-safe/core-dsh', async importOriginal => ({
+  ...await importOriginal<typeof import('@npm-safe/core-dsh')>(),
   NpmSafeEngine: mock.FakeNpmSafeEngine,
 }))
 
@@ -153,6 +153,14 @@ function createStubContext() {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+describe('profile configuration', () => {
+  it.each(['', 'project/data', '../data', './data', 'profile\0path', null, 42])('rejects invalid stateDir %j before registration', stateDir => {
+    const { ctx, capturedTools } = createStubContext()
+    expect(() => apply(ctx, { stateDir: stateDir as string })).toThrow('absolute local path')
+    expect(capturedTools).toHaveLength(0)
+  })
+})
+
 describe('tool-npm-safe plugin', () => {
   let capturedTools: any[]
   let capturedJobSpecs: any[]
@@ -197,6 +205,7 @@ describe('tool-npm-safe plugin', () => {
     )
     expect(result).toEqual({
       package: 'lodash',
+      exists: true,
       version: '4.17.21',
       level: 'safe',
       score: 90,
@@ -229,6 +238,117 @@ describe('tool-npm-safe plugin', () => {
   it('exposes version selection in the tool schema', () => {
     const tool = capturedTools.find((t) => t.name === 'check_package')
     expect(tool.parameters.properties.version.type).toBe('string')
+  })
+
+  it.each([
+    ['check_package', { name: 'a' }, 'checkPackage'],
+    ['check_packages', { names: ['a', 'b'] }, 'checkPackages'],
+    ['ci_scan', { lockfile: true }, 'ciScan'],
+  ])('%s enables tarball inspection and denies model dispatch in local-first mode', async (name, args, method) => {
+    const tool = capturedTools.find(t => t.name === name)
+    expect(tool.parameters.properties.localFirst.type).toBe('boolean')
+    const signal = new AbortController().signal
+    await tool.execute({ ...args, localFirst: true, deep: false }, { signal })
+    const options = engine[method].mock.calls[0].at(-1)
+    expect(options).toMatchObject({ localFirst: true, deep: true, signal })
+    expect(options.reviewBudget.reserve(1)).toBe(false)
+  })
+
+  it('preserves bounded advisory and startup evidence in the native schema and text', async () => {
+    const tool = capturedTools.find(t => t.name === 'check_package')
+    const result = await engine.checkPackage('a')
+    engine.checkPackage.mockResolvedValueOnce({
+      ...result, security: {
+        ...result.security, overallLevel: 'dangerous', reviewRoute: 'advisory',
+        malwareAdvisories: {
+          status: 'matched', advisories: Array.from({ length: 20 }, (_, i) => 'MAL-2099-' + i),
+          datadog: { scope: 'exact-version' },
+        },
+        staticScan: {
+          findings: [], contentScan: {
+            status: 'partial', integrityVerified: true, filesScanned: 3, reason: 'partial\nforged-row',
+            startupAnalysis: {
+              deferredRuntimePaths: 4, reviews: [{ reason: 'analysis-limit' }, { reason: 'analysis-limit' }],
+            },
+          },
+        },
+      },
+    })
+    const value = await tool.execute({ name: 'a' }, { signal: new AbortController().signal })
+    expect(validateJsonSchemaValue(tool.output.schema, value)).toEqual([])
+    expect(value).toMatchObject({
+      advisoryCount: 20, advisoryScope: 'exact-version', startupReviewCount: 2,
+      startupReviewReasons: ['analysis-limit'], deferredRuntimePaths: 4,
+    })
+    expect(value.advisoryIds).toHaveLength(8)
+    expect(value.deepScanReason).not.toContain('\n')
+    const text = tool.output.render({}, value)[0].text
+    expect(text).toContain('(+12 more)')
+    expect(text).toContain('analysis-limit')
+    expect(text).toContain('deferred paths 4')
+  })
+
+  it('keeps activation uncertainty and emits only bounded, recognized context in every tool format', async () => {
+    const base = await engine.checkPackage('a')
+    const row = base.security.staticScan.findings[0]
+    const findings = [
+      { ...row, privatePublication: { activation: 'unverified', access: 'public', raw: 'PRIVATE_FIXTURE' } },
+      { ...row, companionChannel: { activation: 'conditional', target: 'package/child\npath' } },
+      { ...row, dependencyPadding: { shape: 'constant-export', dependencies: 2 } },
+    ]
+    const result = { ...base, security: { ...base.security, staticScan: { findings } } }
+    engine.checkPackage.mockResolvedValueOnce(result)
+    engine.checkPackages.mockResolvedValueOnce([{ name: 'a', ok: true, result }])
+    engine.ciScan.mockResolvedValueOnce({
+      dir: '/ws', dependencyCount: 1, failLevel: 'dangerous', failed: true, summary: { dangerous: 1 },
+      packages: [{ name: 'a', version: '1.0.0', level: 'dangerous', score: 20, failed: true, findingCount: 3, findings }],
+    })
+    const single = capturedTools.find(t => t.name === 'check_package')
+    const exec = { signal: new AbortController().signal }
+    const value = await single.execute({ name: 'a' }, exec)
+    expect(validateJsonSchemaValue(single.output.schema, value)).toEqual([])
+    expect(value.findings.map((f: any) => f.context)).toEqual([
+      { activation: 'unverified' }, { activation: 'conditional', relatedFile: 'package/child path' },
+      { dependencyShape: 'constant-export', dependencyCount: 2 },
+    ])
+    for (const output of [
+      single.output.render({}, value)[0].text,
+      await capturedTools.find(t => t.name === 'check_packages').execute({ names: ['a'] }, exec),
+      await capturedTools.find(t => t.name === 'ci_scan').execute({}, exec),
+    ]) {
+      expect(output).toContain('activation unverified')
+      expect(output).toContain('activation conditional, related file package/child path')
+      expect(output).toContain('constant-export, 2 dependencies')
+      expect(output).not.toContain('PRIVATE_FIXTURE')
+    }
+  })
+
+  it('projects startup categories, bounded paths and reference labels without raw input values', async () => {
+    const base = await engine.checkPackage('a')
+    const row = base.security.staticScan.findings[0]
+    const flow = {
+      phase: 'module', moduleLoad: 'import', destination: 'unresolved', sink: { kind: 'http', url: 'PRIVATE_FIXTURE' },
+      inputs: [{ kind: 'hostname', value: 'PRIVATE_FIXTURE' }, { kind: 'hostname' }, { kind: 'directory' }],
+      responseStatus: { code: 200 }, startupPath: ['index.js', 'a'.repeat(500), 'b', 'c', 'd', 'end.js'],
+    }
+    const findings = [
+      { ...row, startupFlow: flow, publication: { activation: 'startup', nameSource: 'randomized' } },
+      { ...row, sourceReference: { advisory: 'MAL-2099-1234', release: 'fixture@1.0.0', exactFile: true } },
+    ]
+    engine.checkPackage.mockResolvedValueOnce({ ...base, security: { ...base.security, staticScan: { findings } } })
+    const tool = capturedTools.find(t => t.name === 'check_package')
+    const value = await tool.execute({ name: 'a' }, { signal: new AbortController().signal })
+    expect(validateJsonSchemaValue(tool.output.schema, value)).toEqual([])
+    const context = value.findings[0].context
+    expect(context).toMatchObject({
+      phase: 'module', moduleLoad: 'import', activation: 'startup', inputKinds: ['hostname', 'directory'],
+      destination: 'unresolved', sink: 'http', condition: 'HTTP 200', omittedSteps: 2,
+    })
+    expect(context.startupPath).toEqual(['index.js', 'a'.repeat(90) + '...', 'b', 'end.js'])
+    expect(JSON.stringify(value)).not.toContain('PRIVATE_FIXTURE')
+    const text = tool.output.render({}, value)[0].text
+    expect(text).toContain('(+2 steps) -> end.js')
+    expect(text).toContain('reference MAL-2099-1234 fixture@1.0.0 (exact file)')
   })
 
   it('lists the shared install rules and preserves their findings in DSH structured output', async () => {
@@ -311,11 +431,11 @@ describe('tool-npm-safe plugin', () => {
     expect(typeof hooks.cancel).toBe('function')
     const outcome = await hooks.done
     expect(outcome.status).toBe('completed')
-    expect(engine.refreshAll).toHaveBeenCalled()
+    expect(engine.refreshPackage).toHaveBeenCalledWith('lodash', { signal: expect.any(AbortSignal) })
   })
 
   it('refresh_all propagates background job cancellation to the shared engine signal', async () => {
-    engine.refreshAll.mockImplementation(({ signal }: { signal: AbortSignal }) =>
+    engine.refreshPackage.mockImplementation((_name: string, { signal }: { signal: AbortSignal }) =>
       new Promise((_resolve, reject) => signal.addEventListener('abort', () => {
         reject(new DOMException('Cancelled', 'AbortError'))
       }, { once: true })),
@@ -323,9 +443,40 @@ describe('tool-npm-safe plugin', () => {
     const tool = capturedTools.find((t) => t.name === 'refresh_all')
     await tool.execute({}, { agent: { id: 'agent' } })
     const hooks = capturedJobSpecs[0].run()
+    await vi.waitFor(() => expect(engine.refreshPackage).toHaveBeenCalledOnce())
     hooks.cancel('user cancelled')
     expect(await hooks.done).toEqual({ status: 'killed', detail: 'Cancelled' })
-    expect(engine.refreshAll.mock.calls[0][0].signal.aborted).toBe(true)
+    expect(engine.refreshPackage.mock.calls[0][1].signal.aborted).toBe(true)
+  })
+
+  it('refreshes exactly the watchlist and surfaces partial refresh failure', async () => {
+    engine.getWatchlist.mockResolvedValueOnce(['first', 'second', 'third'])
+    engine.refreshPackage.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const tool = capturedTools.find((t) => t.name === 'refresh_all')
+    await tool.execute({}, { callId: 'inner', rootCallId: 'outer', agent: { id: 'session' } })
+    const spec = capturedJobSpecs[0]
+    expect(spec.toolCall).toEqual({ callId: 'inner', rootCallId: 'outer' })
+    const hooks = spec.run()
+    expect(await hooks.done).toEqual({ status: 'failed', detail: '1 of 3 refreshes failed' })
+    expect(engine.refreshPackage.mock.calls.map(([name]: string[]) => name)).toEqual(['first', 'second', 'third'])
+  })
+
+  it('drains in-flight jobs on unload before closing SQLite', async () => {
+    let settle!: () => void
+    engine.refreshPackage.mockImplementation(() => new Promise<boolean>(resolve => {
+      settle = () => resolve(true)
+    }))
+    const tool = capturedTools.find((t) => t.name === 'refresh_all')
+    await tool.execute({}, { agent: { id: 'session' } })
+    const hooks = capturedJobSpecs[0].run()
+    await vi.waitFor(() => expect(engine.refreshPackage).toHaveBeenCalledOnce())
+    const draining = Promise.all(capturedCleanups.map(cleanup => cleanup()))
+    expect(engine.refreshPackage.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(engine.close).not.toHaveBeenCalled()
+    settle()
+    expect((await hooks.done).status).toBe('killed')
+    await draining
+    expect(engine.close).toHaveBeenCalledOnce()
   })
 
   it('closes the shared engine when Cordis unloads the plugin', () => {
@@ -403,8 +554,54 @@ describe('tool-npm-safe plugin', () => {
     expect(result).not.toContain('report output limit reached')
   })
 
+  it('ci_scan distinguishes non-blocking review gaps from the failure threshold', async () => {
+    const base = { exists: true, version: '1.0.0', level: 'safe', score: 100, findingCount: 0, failed: false }
+    engine.ciScan.mockResolvedValueOnce({
+      dir: '/project', dependencyCount: 4, failLevel: 'dangerous', failed: false, summary: { safe: 3, suspicious: 1 },
+      packages: [
+        { ...base, name: 'all-clear', reviewRoute: 'local-complete' },
+        { ...base, name: 'gap', reviewRoute: 'manual-review', startupReviewCount: 1, startupReviewReasons: ['missing-entry'] },
+        { ...base, name: 'index', reviewRoute: 'unresolved', advisoryStatus: 'unavailable' },
+        { ...base, name: 'signal', level: 'suspicious', findingCount: 1 },
+      ],
+    })
+    const output = await capturedTools.find(t => t.name === 'ci_scan').execute({}, { signal: new AbortController().signal })
+    expect(output).toContain('failed: false')
+    expect(output).not.toContain('failed packages:')
+    expect(output).toContain('non-blocking review: 3')
+    expect(output).toContain('gap@1.0.0')
+    expect(output).toContain('missing-entry')
+    expect(output).toContain('advisories unavailable')
+    expect(output).toContain('signal@1.0.0: suspicious')
+    expect(output).not.toContain('all-clear@')
+  })
+
   // (h) package-controlled text must not bypass the output budget
   describe('output text bounds', () => {
+    it('preserves the last verdict in a maximum batch while bounding all evidence', async () => {
+      const names = Array.from({ length: 50 }, (_, i) => 'n'.repeat(210) + i)
+      const result = await engine.checkPackage('a')
+      const finding = result.security.staticScan.findings[0]
+      const details = Array.from({ length: 15 }, () => ({ ...finding, message: 'X'.repeat(300) }))
+      engine.checkPackages.mockResolvedValueOnce(names.map((name, i) => i === 49
+        ? { name, ok: false, error: 'last error\n\u202eend' }
+        : { name, ok: true, result: { ...result, security: { ...result.security, staticScan: { findings: details } } } }))
+      const tool = capturedTools.find(t => t.name === 'check_packages')
+      const output = await tool.execute({ names }, { signal: new AbortController().signal })
+      expect(output.length).toBeLessThanOrEqual(20_000)
+      expect(output).toContain(names[49] + ': ERROR last error')
+      expect(output).not.toContain('\u202e')
+      expect(output).toContain('evidence omitted')
+      for (const name of names) expect(output).toContain(name + ': ')
+    })
+
+    it('shows an honest omission count for long watchlists', async () => {
+      engine.getWatchlist.mockResolvedValueOnce(Array.from({ length: 400 }, (_, i) => 'a'.repeat(200) + i))
+      const output = await capturedTools.find(t => t.name === 'watch_list').execute({})
+      expect(output.length).toBeLessThanOrEqual(20_000)
+      const lines = output.split('\n')
+      expect(Number(lines.at(-1).match(/\d+/)[0]) + lines.length - 1).toBe(400)
+    })
     const hugeText = 'https://example.invalid/' + 'x'.repeat(1_000_000)
     const hugeName = 'n'.repeat(1_000_000)
     const hugeVersion = `9.${'9'.repeat(1_000_000)}`
@@ -493,6 +690,22 @@ describe('tool-npm-safe plugin', () => {
       },
       registryInfo: { description: '', homepage: '', repository: '' },
       cachedAt: null,
+    })
+
+    it('omits sensitive excerpts from both wire formats and replaces unpaired surrogates', async () => {
+      const result = hugeCheckResult()
+      const finding = result.security.staticScan.findings[0]
+      Object.assign(finding, {
+        category: 'sensitive-exposure', ruleId: 'secret-exposure', ruleName: 'Exposed secret',
+        message: 'Sensitive data\ud800 found \udc00 here 🔍', codeSnippet: 'PRIVATE_FIXTURE',
+      })
+      engine.checkPackage.mockResolvedValueOnce(result)
+      const tool = capturedTools.find(t => t.name === 'check_package')
+      const output = await tool.execute({ name: 'evil' }, { signal: new AbortController().signal })
+      expect(output.findings[0].message).toBe('Sensitive data� found � here 🔍')
+      expect(output.findings[0]).not.toHaveProperty('codeSnippet')
+      expect(tool.output.render({}, output)[0].text).not.toContain('PRIVATE_FIXTURE')
+      expect(validateJsonSchemaValue(tool.output.schema, output)).toEqual([])
     })
 
     it('check_package clamps message, recommendation, path and snippet in schema and render', async () => {
@@ -701,16 +914,57 @@ describe('tool-npm-safe plugin', () => {
   })
 
   describe('security hardening', () => {
+    it('never falls back to a process directory for remote or empty DSH workspaces', async () => {
+      const tool = capturedTools.find(t => t.name === 'ci_scan')
+      const exec = { agent: { id: 'a', session: {} }, signal: new AbortController().signal }
+      await expect(tool.execute({}, { ...exec, host: { id: 'other' } })).rejects.toThrow('local DSH workspace')
+      workingDirectory.ensure.mockResolvedValueOnce('  ')
+      await expect(tool.execute({}, exec)).rejects.toThrow('working directory')
+      expect(engine.ciScan).not.toHaveBeenCalled()
+    })
     it('registers a tools/pre-execute approval gate for mutating tools', async () => {
       const gate = capturedListeners.find((l) => l.event === 'tools/pre-execute')
       expect(gate).toBeDefined()
       const next = vi.fn(async () => ({ kind: 'allow' as const }))
-      const decision = await gate!.listener({ name: 'rule_disable' } as any, next)
+      const decision = await gate!.listener({ name: 'rule_disable', arguments: { ruleId: 'install-script' } }, next)
       expect(decision).toEqual({
         kind: 'ask',
         reason: expect.stringContaining('rule_disable'),
       })
-      expect(next).not.toHaveBeenCalled()
+      expect(decision.reason).toContain('install-script')
+      expect(next).toHaveBeenCalledOnce()
+    })
+
+    it.each([{ kind: 'deny', reason: 'blocked' }, { kind: 'cancel' }, { kind: 'ask', reason: 'host' }])(
+      'preserves a downstream $kind decision unchanged', async decision => {
+        const gate = capturedListeners.find(l => l.event === 'tools/pre-execute')!
+        expect(await gate.listener({ name: 'rule_disable' }, async () => decision)).toBe(decision)
+      },
+    )
+
+    it('identifies the requested severity without echoing control characters', async () => {
+      const gate = capturedListeners.find(l => l.event === 'tools/pre-execute')!
+      const decision = await gate.listener({
+        name: 'rule_set_severity', arguments: { ruleId: 'install\nscript\u202e', severity: 'critical' },
+      }, async () => ({ kind: 'allow' }))
+      expect(decision.kind).toBe('ask')
+      expect(decision.reason).toContain('critical')
+      expect(decision.reason).not.toMatch(/[\r\n\u202e]/)
+    })
+
+    it.each(['rule_enable', 'rule_disable', 'rule_set_severity'])('rejects unknown rules in %s', async name => {
+      const tool = capturedTools.find(t => t.name === name)
+      const args = { ruleId: 'unknown', ...(name === 'rule_set_severity' && { severity: 'critical' }) }
+      await expect(tool.execute(args)).rejects.toThrow('Unknown rule')
+      expect(engine.setRuleEnabled).not.toHaveBeenCalled()
+      expect(engine.setRuleSeverity).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['api_key', 'test'], ['custom.accessToken', 'value'], ['proxy', 'https://test:abc@proxy.invalid/'],
+    ])('redacts credential-like setting %s', async (key, value) => {
+      engine.getSetting.mockResolvedValueOnce(value)
+      expect(await capturedTools.find(t => t.name === 'settings_get').execute({ key })).toBe(key + '=(redacted)')
     })
 
     it('approval gate passes read-only tools through to next()', async () => {
@@ -777,11 +1031,31 @@ describe('tool-npm-safe plugin', () => {
       await expect(tool.execute({ key: 'bad key!' })).rejects.toThrow('Invalid setting key')
     })
 
-    it('watch_add clips the echoed package name', async () => {
+    it.each(['..', 'a@1.0.0', 'x'.repeat(215), '@scope/', 'repo/project', 'file:../x', 'bad\nname', ''])(
+      'refuses invalid registry identifiers before any network call (%s)', async name => {
+        for (const operation of ['watch_add', 'check_package', 'check_packages']) {
+          const tool = capturedTools.find(t => t.name === operation)
+          const args = operation === 'check_packages' ? { names: ['a', name] } : { name }
+          await expect(tool.execute(args, { signal: new AbortController().signal })).rejects.toThrow('npm package name')
+        }
+        expect(engine.checkPackage).not.toHaveBeenCalled()
+        expect(engine.checkPackages).not.toHaveBeenCalled()
+        expect(engine.addToWatchlist).not.toHaveBeenCalled()
+      },
+    )
+
+    it('does not add an unavailable package or persist after cancellation', async () => {
       const tool = capturedTools.find((t) => t.name === 'watch_add')
-      const result = await tool.execute({ name: 'n'.repeat(500) })
-      expect(result.length).toBeLessThanOrEqual(230)
-      expect(result).not.toContain('n'.repeat(300))
+      const controller = new AbortController()
+      const args = { name: 'absent' }
+      engine.checkPackage.mockResolvedValueOnce({ exists: false })
+      await expect(tool.execute(args, controller)).rejects.toThrow('Package not found')
+      engine.checkPackage.mockImplementationOnce(async () => {
+        controller.abort()
+        return { exists: true }
+      })
+      await expect(tool.execute(args, controller)).rejects.toMatchObject({ name: 'AbortError' })
+      expect(engine.addToWatchlist).not.toHaveBeenCalled()
     })
   })
 })

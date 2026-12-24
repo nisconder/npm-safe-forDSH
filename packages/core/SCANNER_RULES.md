@@ -1,14 +1,20 @@
 # Shared scanner rules
 
-Rule implementations and their documentation are maintained in the
-[`npm-safe` core scanner](https://github.com/nisconder/npm-safe/tree/main/packages/core/src/scanner).
-This repository contains no separate rule implementation.
+Detection rules and fixtures live in the [npm-safe scanner](https://github.com/nisconder/npm-safe/tree/main/src/scanner).
+The pinned `@npm-safe/core@2.1.0` registers 12 metadata and 47 content rules
+with an empty user configuration. A development build can differ even when
+its package version is identical. Check the actual artifact digest and
+`rules_list` or `engine.listRules()`.
 
-Use `rules_list` in DSH, or `engine.listRules()` programmatically, to inspect
-the exact effective rules, enable flags, and severity overrides in the pinned
-core release. Rule configuration changes invalidate cached assessments under
-the shared scanner fingerprint.
+Rule IDs, enabled flags and severity overrides come from the scanner.
+Changing the effective rule configuration invalidates applicable cached
+assessments. DSH rejects changes to unknown rule IDs and requests approval
+before changing persistent rule settings.
 
-Metadata and deep content checks provide evidence about a selected package
-version. They cannot guarantee that a package is safe. The DSH plugin exposes
-these checks as tools; enforcing an install policy is the caller's job.
+The content scanner inspects published archives statically. Read archive
+coverage, startup gaps and advisory availability separately. A conditional
+helper or an unverified publication site is evidence for review. It does
+not show that a package executed at runtime.
+
+Custom JavaScript in the configured `rules/` directory runs with the host's
+permissions. Use only trusted rule plugins.

@@ -13,13 +13,15 @@ Thanks for helping make npm installs safer for DeepSeek Harness users.
 ## Development
 
 ```bash
-corepack enable
-corepack prepare pnpm@11.7.0 --activate
-pnpm install
-pnpm run build
-pnpm run typecheck
-pnpm run test
+pnpm install --frozen-lockfile
+pnpm run gauntlet
 ```
+
+Use the pinned pnpm 11.7.0 and a matching native SQLite binding. The offline
+gauntlet verifies the core pin, builds and typechecks both packages, tests the
+facade and boots the packed bundle in DSH. See [DSH acceptance](docs/DSH-ACCEPTANCE.md)
+for cross-version and CLI checks. Keep plugin tests deterministic and make
+registry access explicit.
 
 Keep changes focused and include tests for behavior changes. Before opening a
 pull request, run the full build, typecheck, and test suite. Never commit API

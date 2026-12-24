@@ -4,7 +4,19 @@
   "type": "module",
   "packageManager": "pnpm@11.7.0",
   "engines": { "node": ">=24.9" },
-  "scripts": { "typecheck": "pnpm -r run typecheck", "build": "pnpm -r run build", "test": "pnpm -r run test" },
+  "scripts": {
+    "typecheck": "pnpm -r run typecheck",
+    "build": "pnpm -r run build",
+    "gauntlet": "node scripts/gauntlet.mjs",
+    "pack:local": "node scripts/pack-adapters.mjs",
+    "pack:trial-core": "node scripts/pack-trial-core.mjs",
+    "test": "pnpm -r run test",
+    "check:core": "node scripts/use-core-tarball.mjs --check && node --test scripts/core-archive.test.mjs",
+    "test:host": "node scripts/test-packed.mjs",
+    "test:profile": "node scripts/test-packed.mjs --profile",
+    "test:upgrade": "node scripts/test-packed.mjs --upgrade --cli",
+    "test:cli": "node scripts/test-packed.mjs --cli"
+  },
   "devDependencies": { "@npm-safe/core-dsh": "workspace:^" },
   "repository": {
     "type": "git",

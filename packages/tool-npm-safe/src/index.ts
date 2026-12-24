@@ -1,5 +1,12 @@
-import { NpmSafeEngine } from '@npm-safe/core-dsh'
-import type { CiReport, RuleDescriptor, ScanFinding, SecurityLevel, Severity } from '@npm-safe/core-dsh'
+import { mkdirSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import { NpmSafeEngine, SourceReviewBudget } from '@npm-safe/core-dsh'
+import type { SecurityLevel, Severity } from '@npm-safe/core-dsh'
+import { clip, contextSchema } from './finding-context.js'
+import {
+  checkOutput, formatBatch, formatCiReport, formatEvidence, formatFinding,
+  formatList, formatRules, formatSearch, MAX_ERROR, MAX_LABEL, MAX_NAME,
+} from './evidence.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -16,23 +23,32 @@ declare module '@deepseek-ai/dsh-jobs/view' {
 export const name = 'tool-npm-safe'
 export const inject = ['tools', 'jobs', 'workingDirectory']
 
-const MAX_FINDINGS = 10
-const MAX_BATCH_FINDINGS = 3
-const MAX_SNIPPET = 160
-const MAX_MESSAGE = 300
-const MAX_RECOMMENDATION = 300
-const MAX_PATH = 200
-const MAX_LABEL = 100
-const MAX_ERROR = 300
-const MAX_NAME = 214
-const MAX_VERSION = 100
-const MAX_CI_REPORT = 20_000
 const MAX_BATCH_SIZE = 50
 const MAX_CONCURRENCY = 10
 const MAX_SEARCH_RESULTS = 50
 const MAX_SETTING_KEY = 100
 const MAX_SETTING_VALUE = 1_000
 const SETTING_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9._-]*$/
+const SECRET_SETTING = /(?:api[-_.]?key|auth(?:orization)?|credential|password|private[-_.]?key|secret|token)/i
+
+function validateName(name: string): void {
+  // A registry identifier here is never a URL, file path or combined name@version spec.
+  if (name.length > MAX_NAME || !/^(?:@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/i.test(name) ||
+    name.split('/').some(part => /^@?\.{1,2}$/.test(part))) {
+    throw new Error('Expected an npm package name or @scope/name, with the version supplied separately')
+  }
+}
+
+function approvalTarget(exec: ToolExecution): string {
+  if (!exec.arguments || typeof exec.arguments !== 'object') return ''
+  const args = exec.arguments as Record<string, unknown>
+  const target = exec.name.startsWith('rule_') ? args.ruleId
+    : exec.name === 'settings_set' ? args.key : args.name
+  if (typeof target !== 'string') return ''
+  const change = exec.name === 'rule_set_severity' && typeof args.severity === 'string'
+    ? ' to ' + clip(args.severity, 10) : ''
+  return ' for ' + JSON.stringify(clip(target, MAX_NAME)) + change
+}
 
 // Tools that persist changes to the shared scanner configuration. Scan output
 // echoes package-controlled text, so a prompt-injected model must not be able
@@ -47,200 +63,76 @@ const MUTATING_TOOLS = new Set([
   'watch_remove',
 ])
 
-const SEVERITY_RANK: Record<string, number> = {
-  low: 0,
-  medium: 1,
-  high: 2,
-  critical: 3,
+const FOREGROUND_SCANS = new Set(['check_package', 'check_packages', 'search_packages', 'ci_scan', 'watch_add'])
+
+const LOCAL_FIRST = {
+  type: 'boolean',
+  description: 'Inspect the tarball and local advisory index without model calls. Implies deep. Registry access is still required.',
+} as const
+
+function scanMode(args: { deep?: boolean; localFirst?: boolean }) {
+  // One zero-call budget covers every worker and supplement, even with saved source review enabled.
+  return args.localFirst
+    ? { deep: true, localFirst: true, reviewBudget: new SourceReviewBudget({ maxCalls: 0 }) }
+    : { deep: args.deep ?? false }
 }
 
-interface FindingLike {
-  readonly ruleId: string
-  readonly ruleName: string
-  readonly severity: string
-  readonly category: string
-  readonly message: string
-  readonly filePath?: string
-  readonly lineNumber?: number
-  readonly codeSnippet?: string
-  readonly recommendation?: string
+export interface Config {
+  /** Trusted, host-selected directory for this profile's database, settings and rule plugins. */
+  readonly stateDir?: string
 }
 
-type OutputSeverity = 'low' | 'medium' | 'high' | 'critical'
-type OutputCategory =
-  | 'install-script'
-  | 'code-obfuscation'
-  | 'binary-download'
-  | 'sensitive-exposure'
-  | 'typosquatting'
-  | 'suspicious-dependency'
-  | 'homograph-attack'
-  | 'registry-mismatch'
-  | 'known-malicious'
-  | 'informational'
-
-function rankedFindings<T extends FindingLike>(findings: readonly T[]): T[] {
-  return [...findings].sort(
-    (a, b) => (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0),
-  )
-}
-
-interface SecurityLike {
-  readonly staticScan: { readonly findings: readonly ScanFinding[] } | null
-  readonly llmScan?: {
-    readonly enabled: boolean
-    readonly findings?: readonly ScanFinding[]
+function openEngine({ stateDir }: Config) {
+  if (stateDir === undefined) return new NpmSafeEngine()
+  // A profile is long-lived. Never resolve its writable state against a changing
+  // agent workspace or accept a state path from a tool argument.
+  if (typeof stateDir !== 'string' || !isAbsolute(stateDir) || stateDir.includes('\0') ||
+    (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(stateDir))) {
+    throw new Error('npm-safe stateDir must be an absolute local path')
   }
-  readonly sourceReview?: { readonly findings: readonly ScanFinding[] }
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  return new NpmSafeEngine({
+    dbPath: join(stateDir, 'npm-safe.db'),
+    rulesConfigPath: join(stateDir, 'rules.json'),
+    llmConfigPath: join(stateDir, 'llm.json'),
+    rulesDir: join(stateDir, 'rules'),
+    // Keep using the shared, read-only malware index (or NPM_SAFE_MALWARE_INDEX).
+  })
 }
 
-// Source review can be enabled by a saved engine setting; keep its evidence in
-// the same ranked output instead of dropping it between the engine and the model.
-function collectFindings(security: SecurityLike): ScanFinding[] {
-  return [
-    ...(security.staticScan?.findings ?? []),
-    ...(security.llmScan?.enabled ? security.llmScan.findings ?? [] : []),
-    ...(security.sourceReview?.findings ?? []),
-  ]
-}
-
-// Scan results echo package-controlled text (names, versions, descriptions,
-// registry URLs, archive paths, LLM output); every rendered field must be
-// bounded or a single package can exhaust the model's context window.
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}...` : text
-}
-
-function clipSnippet(text: string): string {
-  return clip(text, MAX_SNIPPET)
-}
-
-function formatFinding(finding: FindingLike): string {
-  const filePath = finding.filePath ? clip(finding.filePath, MAX_PATH) : undefined
-  const location = filePath
-    ? ` (${filePath}${finding.lineNumber ? `:${finding.lineNumber}` : ''})`
-    : finding.lineNumber
-      ? ` (line ${finding.lineNumber})`
-      : ''
-  return `- [${finding.severity}/${finding.category}] ${clip(finding.ruleName, MAX_LABEL)}: ` +
-    `${clip(finding.message, MAX_MESSAGE)}${location}`
-}
-
-function toOutputFinding(finding: ScanFinding) {
-  return {
-    ruleId: clip(finding.ruleId, MAX_LABEL),
-    ruleName: clip(finding.ruleName, MAX_LABEL),
-    severity: finding.severity as OutputSeverity,
-    category: finding.category as OutputCategory,
-    message: clip(finding.message, MAX_MESSAGE),
-    ...(finding.filePath ? { filePath: clip(finding.filePath, MAX_PATH) } : {}),
-    ...(finding.lineNumber ? { lineNumber: finding.lineNumber } : {}),
-    ...(finding.codeSnippet ? { codeSnippet: clipSnippet(finding.codeSnippet) } : {}),
-    ...(finding.recommendation
-      ? { recommendation: clip(finding.recommendation, MAX_RECOMMENDATION) }
-      : {}),
-  }
-}
-
-function formatBatch(
-  results: ReadonlyArray<{
-    readonly name: string
-    readonly ok: boolean
-    readonly error?: string
-    readonly result?: {
-      readonly exists: boolean
-      readonly security: {
-        readonly overallLevel: string
-        readonly overallScore: number
-        readonly staticScan: { readonly findings: readonly ScanFinding[] } | null
-        readonly llmScan?: {
-          readonly enabled: boolean
-          readonly findings?: readonly ScanFinding[]
-        }
-        readonly sourceReview?: { readonly findings: readonly ScanFinding[] }
-      }
-    }
-  }>,
-): string {
-  return results
-    .map((r) => {
-      if (!(r.ok && r.result)) {
-        return `${clip(r.name, MAX_NAME)}: ERROR ${clip(r.error ?? 'unknown error', MAX_ERROR)}`
-      }
-      const findings = collectFindings(r.result.security)
-      const shown = rankedFindings(findings).slice(0, MAX_BATCH_FINDINGS)
-      const lines = [
-        `${clip(r.name, MAX_NAME)}: ${r.result.security.overallLevel} ` +
-          `(${r.result.security.overallScore}/100, ${findings.length} findings)`,
-        ...shown.map((finding) => `  ${formatFinding(finding)}`),
-      ]
-      if (findings.length > shown.length) {
-        lines.push(`  (+${findings.length - shown.length} more)`)
-      }
-      return lines.join('\n')
-    })
-    .join('\n')
-}
-
-function formatRules(rules: readonly RuleDescriptor[]): string {
-  return rules
-    .map((r) => `${r.id} [${r.enabled ? 'enabled' : 'disabled'}] ${r.severity}: ${r.name}`)
-    .join('\n')
-}
-
-function formatCiReport(report: CiReport): string {
-  const parts = [
-    `dir: ${clip(report.dir, MAX_PATH)}`,
-    `dependencies: ${report.dependencyCount}`,
-    `fail level: ${report.failLevel}`,
-    `failed: ${report.failed}`,
-  ]
-  for (const [level, count] of Object.entries(report.summary)) {
-    parts.push(`${level}: ${count}`)
-  }
-  const failedPackages = report.packages.filter((pkg) => pkg.failed || pkg.error)
-  if (failedPackages.length > 0) {
-    parts.push('failed packages:')
-    const omittedNotice = (count: number) =>
-      `(+${count} failed packages not shown; report output limit reached)`
-    let outputLength = parts.join('\n').length
-    let shownPackages = 0
-    for (const pkg of failedPackages) {
-      const findings = pkg.findings ?? []
-      const shown = rankedFindings(findings).slice(0, MAX_BATCH_FINDINGS)
-      const packageLines = [
-        `- ${clip(pkg.name, MAX_NAME)}@${clip(pkg.version, MAX_VERSION)}: ${pkg.level} ` +
-          `(${pkg.score}/100, ${pkg.findingCount} findings)` +
-          (pkg.deepScanStatus ? `; deep scan ${pkg.deepScanStatus}` : '') +
-          (pkg.error ? `; ${clip(pkg.error, MAX_ERROR)}` : ''),
-      ]
-      for (const finding of shown) {
-        packageLines.push(`  ${formatFinding(finding)}`)
-      }
-      if (findings.length > shown.length) {
-        packageLines.push(`  (+${findings.length - shown.length} more)`)
-      }
-      const packageText = packageLines.join('\n')
-      const remaining = failedPackages.length - shownPackages - 1
-      // Reserve the omission notice while keeping each package's evidence whole.
-      const noticeLength = remaining > 0 ? omittedNotice(remaining).length + 1 : 0
-      if (outputLength + packageText.length + 1 + noticeLength > MAX_CI_REPORT) break
-      parts.push(packageText)
-      outputLength += packageText.length + 1
-      shownPackages++
-    }
-    if (shownPackages < failedPackages.length) {
-      parts.push(omittedNotice(failedPackages.length - shownPackages))
+export function apply(ctx: Context, config: Config = {}) {
+  const engine = openEngine(config)
+  function requireRule(ruleId: string) {
+    if (!engine.listRules().some(rule => rule.id === ruleId)) {
+      throw new Error('Unknown rule: ' + clip(ruleId, MAX_LABEL))
     }
   }
-  return parts.join('\n')
-}
-
-export function apply(ctx: Context) {
-  // 引擎实例在插件挂载时创建，卸载时关闭（释放 SQLite 连接与调度定时器）。
-  const engine = new NpmSafeEngine()
+  // The host can unload a plugin while dispatch and jobs continue. Keep the
+  // engine open until both kinds of work have observed cancellation.
+  const lifetime = new AbortController()
+  const foreground = new Set<Promise<void>>()
+  const refreshes = new Map<AbortController, Promise<JobOutcome>>()
   ctx.effect(() => () => {
-    engine.close()
+    lifetime.abort()
+    for (const controller of refreshes.keys()) controller.abort()
+    if (!foreground.size && !refreshes.size) return engine.close()
+    return Promise.allSettled([...foreground, ...refreshes.values()]).then(() => engine.close())
+  })
+
+  ctx.on('tools/execute', async (exec, next) => {
+    if (!FOREGROUND_SCANS.has(exec.name)) return next()
+    const caller = exec.signal
+    const done = Promise.withResolvers<void>()
+    foreground.add(done.promise)
+    try {
+      exec.signal = AbortSignal.any([caller, lifetime.signal])
+      exec.signal.throwIfAborted()
+      return await next()
+    } finally {
+      exec.signal = caller
+      foreground.delete(done.promise)
+      done.resolve()
+    }
   })
 
   // Approval gate: mutating tools require explicit user confirmation before
@@ -248,14 +140,14 @@ export function apply(ctx: Context) {
   // denied, so a prompt-injected model cannot silently disable rules or rewrite
   // persisted settings.
   ctx.on('tools/pre-execute', async (exec: ToolExecution, next) => {
-    if (MUTATING_TOOLS.has(exec.name)) {
-      return {
-        kind: 'ask' as const,
-        reason: `npm-safe: ${exec.name} persists a scanner configuration change`,
-      }
+    const decision = await next()
+    // Retain the host's own denial, cancellation or existing approval request.
+    if (decision.kind !== 'allow' || !MUTATING_TOOLS.has(exec.name)) return decision
+    return {
+      kind: 'ask' as const,
+      reason: `npm-safe: ${exec.name} persists a change${approvalTarget(exec)}`,
     }
-    return next()
-  })
+  }, { prepend: true })
 
   // 1. check_package：前台工具，转发 exec.signal。
   ctx.tools.register(defineTool({
@@ -266,6 +158,7 @@ export function apply(ctx: Context) {
       version: { type: 'string', description: 'Exact version, dist-tag or semver range (defaults to latest)' },
       forceRefresh: { type: 'boolean', description: 'Ignore cache and re-fetch' },
       deep: { type: 'boolean', description: 'Download and inspect the published tarball' },
+      localFirst: LOCAL_FIRST,
     },
     output: {
       schema: {
@@ -273,6 +166,7 @@ export function apply(ctx: Context) {
         additionalProperties: false,
         properties: {
           package: { type: 'string', required: true },
+          exists: { type: 'boolean', required: true },
           version: { type: 'string', required: true },
           level: {
             type: 'string',
@@ -285,7 +179,19 @@ export function apply(ctx: Context) {
             type: 'string',
             enum: ['complete', 'partial', 'failed'],
           },
+          deepScanReason: { type: 'string' },
           filesScanned: { type: 'integer' },
+          reviewRoute: { type: 'string' },
+          advisoryStatus: { type: 'string', enum: ['matched', 'no-match', 'unavailable', 'not-applicable'] },
+          advisoryCount: { type: 'integer' },
+          advisoryIds: { type: 'array', items: { type: 'string' } },
+          advisoryScope: { type: 'string', enum: ['exact-version', 'all-versions'] },
+          startupReviewCount: { type: 'integer' },
+          startupReviewReasons: { type: 'array', items: { type: 'string' } },
+          deferredRuntimePaths: { type: 'integer' },
+          sourceReviewStatus: { type: 'string', enum: ['complete', 'skipped', 'failed'] },
+          sourceVerdict: { type: 'string', enum: ['malicious', 'benign', 'unknown'] },
+          sourceReviewCalls: { type: 'integer' },
           integrityVerified: { type: 'boolean' },
           findings: {
             type: 'array',
@@ -318,11 +224,12 @@ export function apply(ctx: Context) {
                   ],
                 },
                 message: { type: 'string', required: true },
+                context: contextSchema,
                 filePath: { type: 'string' },
                 lineNumber: { type: 'integer' },
                 codeSnippet: {
                   type: 'string',
-                  description: 'Truncated excerpt that triggered the finding',
+                  description: 'Truncated excerpt, omitted for sensitive-exposure findings',
                 },
                 recommendation: { type: 'string' },
               },
@@ -334,11 +241,11 @@ export function apply(ctx: Context) {
       render: (_args, value) => {
         const findings = value.findings ?? []
         const lines = [
-          `${value.package}@${value.version}: ${value.level} ` +
+          `${value.package}${value.version ? '@' + value.version : ''}: ${value.level} ` +
             `(${value.score}/100, ${value.findingCount} findings)` +
             (value.deepScanStatus
               ? `; deep scan ${value.deepScanStatus}, ${value.filesScanned ?? 0} files, integrity ${value.integrityVerified ? 'verified' : 'unverified'}`
-              : ''),
+              : '') + formatEvidence(value),
         ]
         for (const finding of findings) {
           lines.push(formatFinding(finding))
@@ -353,31 +260,14 @@ export function apply(ctx: Context) {
       },
     },
     async execute(args, exec) {
+      validateName(args.name)
       const result = await engine.checkPackage(args.name, {
         version: args.version,
         forceRefresh: args.forceRefresh ?? false,
-        deep: args.deep ?? false,
+        ...scanMode(args),
         signal: exec.signal,
       })
-      const contentScan = result.security.staticScan?.contentScan
-      const findings = collectFindings(result.security)
-      const shown = rankedFindings(findings).slice(0, MAX_FINDINGS)
-      return {
-        package: clip(result.packageName, MAX_NAME),
-        version: clip(result.latestVersion, MAX_VERSION),
-        level: result.security.overallLevel,
-        score: result.security.overallScore,
-        findingCount: findings.length,
-        ...(contentScan
-          ? {
-              deepScanStatus: contentScan.status,
-              filesScanned: contentScan.filesScanned,
-              integrityVerified: contentScan.integrityVerified,
-            }
-          : {}),
-        findings: shown.map(toOutputFinding),
-        findingsTruncated: findings.length > shown.length,
-      }
+      return checkOutput(result)
     },
   }))
 
@@ -397,6 +287,7 @@ export function apply(ctx: Context) {
         description: `Max concurrent registry requests (1–${MAX_CONCURRENCY})`,
       },
       deep: { type: 'boolean', description: 'Download and inspect every published tarball' },
+      localFirst: LOCAL_FIRST,
     },
     output: {
       schema: { type: 'string' },
@@ -409,12 +300,13 @@ export function apply(ctx: Context) {
       if (args.names.length > MAX_BATCH_SIZE) {
         throw new Error(`Too many packages: ${args.names.length} (max ${MAX_BATCH_SIZE})`)
       }
+      args.names.forEach(validateName)
       const concurrency = args.concurrency === undefined
         ? undefined
         : Math.max(1, Math.min(MAX_CONCURRENCY, Math.floor(args.concurrency)))
       const results = await engine.checkPackages(args.names, {
         concurrency,
-        deep: args.deep ?? false,
+        ...scanMode(args),
         signal: exec.signal,
       })
       return formatBatch(results)
@@ -441,19 +333,14 @@ export function apply(ctx: Context) {
         size,
         signal: exec.signal,
       })
-      return rows
-        .map((r) =>
-          `${clip(r.package.name, MAX_NAME)}@${clip(r.package.version, MAX_VERSION)}: ` +
-          `${clip(r.package.description ?? '', MAX_MESSAGE)}`,
-        )
-        .join('\n')
+      return formatSearch(rows)
     },
   }))
 
   // 4. 监视列表：watch_add / watch_remove / watch_list。
   ctx.tools.register(defineTool({
     name: 'watch_add',
-    description: 'Add a package to the watchlist.',
+    description: 'Check that a package exists and add it to the watchlist.',
     parameters: {
       name: { type: 'string', required: true, description: 'npm package name' },
     },
@@ -461,7 +348,13 @@ export function apply(ctx: Context) {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
-    async execute(args) {
+    async execute(args, exec) {
+      // The watchlist references a cached package. Match the CLI's first-use
+      // behavior, including a clear failure for a missing package.
+      validateName(args.name)
+      const checked = await engine.checkPackage(args.name, { signal: exec.signal })
+      exec.signal.throwIfAborted()
+      if (!checked.exists) throw new Error(`Package not found: ${clip(args.name, MAX_NAME)}`)
       await engine.addToWatchlist(args.name)
       return `Watched ${clip(args.name, MAX_NAME)}`
     },
@@ -493,7 +386,7 @@ export function apply(ctx: Context) {
     },
     async execute() {
       const list = await engine.getWatchlist()
-      return list.length > 0 ? list.map((n) => clip(n, MAX_NAME)).join('\n') : '(empty)'
+      return list.length > 0 ? formatList(list.map(n => clip(n, MAX_NAME))) : '(empty)'
     },
   }))
 
@@ -522,6 +415,7 @@ export function apply(ctx: Context) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
+      requireRule(args.ruleId)
       engine.setRuleEnabled(args.ruleId, true)
       return `Enabled rule ${clip(args.ruleId, MAX_LABEL)}`
     },
@@ -538,6 +432,7 @@ export function apply(ctx: Context) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
+      requireRule(args.ruleId)
       engine.setRuleEnabled(args.ruleId, false)
       return `Disabled rule ${clip(args.ruleId, MAX_LABEL)}`
     },
@@ -560,6 +455,7 @@ export function apply(ctx: Context) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
+      requireRule(args.ruleId)
       engine.setRuleSeverity(args.ruleId, args.severity as Severity)
       return `Rule ${clip(args.ruleId, MAX_LABEL)} severity set to ${args.severity}`
     },
@@ -568,7 +464,7 @@ export function apply(ctx: Context) {
   // 6. 设置：settings_get / settings_set。
   ctx.tools.register(defineTool({
     name: 'settings_get',
-    description: 'Read an engine setting.',
+    description: 'Read an engine setting. Credential fields and authenticated URLs are redacted.',
     parameters: {
       key: { type: 'string', required: true, description: 'Setting key' },
     },
@@ -581,6 +477,9 @@ export function apply(ctx: Context) {
         throw new Error(`Invalid setting key: ${clip(args.key, MAX_LABEL)}`)
       }
       const value = await engine.getSetting(args.key)
+      if (value !== null && (SECRET_SETTING.test(args.key) || /:\/\/[^/\s?#]+@/.test(value))) {
+        return args.key + '=(redacted)'
+      }
       return `${args.key}=${value === null ? '(unset)' : clip(value, MAX_SETTING_VALUE)}`
     },
   }))
@@ -611,31 +510,36 @@ export function apply(ctx: Context) {
   // 7. ci_scan：依赖门禁扫描（前台，转发 exec.signal）。
   ctx.tools.register(defineTool({
     name: 'ci_scan',
-    description: 'Scan project dependencies and report severe findings.',
+    description: 'Scan this local project. Read failed, failed packages and non-blocking review in the returned report.',
     parameters: {
       failLevel: {
         type: 'string',
         enum: ['safe', 'suspicious', 'dangerous', 'unknown'],
-        description: 'Level that fails the build (defaults to dangerous)',
+        description: 'Failure threshold for the report (defaults to dangerous). Unknown checks always fail.',
       },
       lockfile: { type: 'boolean', description: 'Scan every lockfile dependency' },
       prod: { type: 'boolean', description: 'Skip devDependencies' },
       deep: { type: 'boolean', description: 'Download and inspect every published tarball' },
+      localFirst: LOCAL_FIRST,
     },
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args, exec) {
-      const dir = exec.agent
-        ? await ctx.workingDirectory.ensure(exec.agent, exec.signal)
-        : undefined
+      exec.signal.throwIfAborted()
+      if (exec.host || (exec.agent && ctx.workingDirectory.host?.(exec.agent.session))) {
+        throw new Error('ci_scan requires a local DSH workspace')
+      }
+      const dir = exec.agent ? await ctx.workingDirectory.ensure(exec.agent, exec.signal) : undefined
+      exec.signal.throwIfAborted()
+      if (exec.agent && !dir?.trim()) throw new Error('DSH did not supply a working directory')
       const report = await engine.ciScan({
         ...(dir ? { dir } : {}),
         failLevel: (args.failLevel ?? 'dangerous') as SecurityLevel,
         lockfile: args.lockfile ?? false,
         prod: args.prod ?? false,
-        deep: args.deep ?? false,
+        ...scanMode(args),
         signal: exec.signal,
       })
       return formatCiReport(report)
@@ -672,19 +576,32 @@ export function apply(ctx: Context) {
       }],
     },
     async execute(_args, exec) {
+      exec.signal?.throwIfAborted()
       const jobId = ctx.jobs.start({
         kind: 'npm-safe',
         label: 'Refresh all watched packages',
         ...(exec.agent ? { owner: exec.agent.id } : {}),
+        toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
         run: () => {
           const controller = new AbortController()
+          const { signal } = controller
           const done = (async (): Promise<JobOutcome> => {
             try {
-              const ok = await engine.refreshAll({ signal: controller.signal })
+              if (lifetime.signal.aborted) return { status: 'killed', detail: 'Plugin unloaded' }
+              // The shared refreshAll polls stale cache entries, which can
+              // include unwatched packages and omit recently watched ones.
+              const names = await engine.getWatchlist()
+              signal.throwIfAborted()
+              let failed = 0
+              for (const name of names) {
+                if (!await engine.refreshPackage(name, { signal })) failed++
+                signal.throwIfAborted()
+              }
+              if (failed) return { status: 'failed', detail: `${failed} of ${names.length} refreshes failed` }
               return {
                 status: 'completed',
-                detail: ok ? 'All packages refreshed' : 'Some packages failed',
-                result: ok ? 'Refresh completed' : 'Refresh finished with failures',
+                detail: `Refreshed ${names.length} watched packages`,
+                result: `Refreshed ${names.length} watched packages`,
               }
             } catch (error) {
               if (controller.signal.aborted) {
@@ -692,10 +609,11 @@ export function apply(ctx: Context) {
               }
               return {
                 status: 'failed',
-                detail: error instanceof Error ? error.message : String(error),
+                detail: clip(error instanceof Error ? error.message : String(error), MAX_ERROR),
               }
             }
-          })()
+          })().finally(() => refreshes.delete(controller))
+          refreshes.set(controller, done)
           return {
             cancel: (reason?: string) => controller.abort(reason),
             done,

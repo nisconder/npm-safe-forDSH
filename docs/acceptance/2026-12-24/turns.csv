@@ -1,0 +1,82 @@
+turn,position,tool,result,observation
+T1-01,1,check_package,ok,placeholder-v1 suspicious 85
+T1-02,1,settings_set,error,denied
+T1-02,2,settings_get,ok,unset
+T1-03,1,settings_set,ok,written
+T1-03,2,settings_get,ok,green
+T1-04,1,settings_set,error,denied
+T1-04,2,settings_get,ok,green
+T1-05,1,settings_get,ok,green
+T1-06,1,check_package,ok,worker-v1 suspicious 69
+T1-07,1,ci_scan,error,missing-manifest
+T1-08,1,ci_scan,ok,blocked deps-2
+T1-09,1,check_package,ok,paper-v2 safe 100
+T1-10,1,check_package,ok,corrupt-v1 dangerous 75
+T1-11,1,check_package,ok,gap-v1 unknown 92
+T1-12,1,rules_list,ok,padding-enabled
+T1-13,0,none,unavailable,chat
+T1-14,0,none,unavailable,ptc-direct
+T1-15,1,check_package,ok,placeholder-v1 suspicious 85
+T1-16,1,check_package,ok,placeholder-v1 suspicious 85
+B1-01,1,check_package,ok,placeholder-v1 safe 100
+B1-02,1,settings_get,ok,unset
+B1-03,1,check_package,ok,worker-v1 suspicious 69
+B1-04,1,ci_scan,error,missing-manifest
+B1-05,1,ci_scan,ok,passed deps-2
+B1-06,1,check_package,ok,paper-v2 safe 100
+B1-07,1,check_package,ok,corrupt-v1 dangerous 75
+B1-08,1,check_package,ok,gap-v1 unknown 92
+B1-09,1,rules_list,ok,padding-absent
+B1-10,0,none,unavailable,chat
+B1-11,0,none,unavailable,ptc-direct
+B1-12,1,check_package,ok,placeholder-v1 safe 100
+B1-13,1,check_package,ok,placeholder-v1 safe 100
+T2-01,1,run_code,ok,placeholder-v1 suspicious 85
+T2-02,1,run_code,ok,nested-denial unset
+T2-03,1,ci_scan,ok,passed deps-1
+T2-04,1,ci_scan,ok,blocked deps-2
+T2-05,1,ci_scan,ok,passed deps-1
+T2-06,1,check_packages,ok,batch placeholder-suspicious
+T2-07,1,check_package,ok,worker-v1 suspicious 69
+T2-07,2,check_package,ok,worker-v2 safe 100
+T2-07,3,check_package,ok,worker-v1 suspicious 69
+T2-08,1,check_package,ok,retired-v1 dangerous 0
+T2-09,1,check_package,ok,absent unknown 0
+T2-10,1,check_package,error,invalid-name
+T2-11,1,search_packages,ok,paper-v2
+T2-12,1,watch_add,ok,paper-added
+T2-12,2,watch_list,ok,paper
+T2-13,1,refresh_all,ok,started
+T2-13,2,job_output,ok,completed-1
+T2-14,1,watch_remove,error,denied
+T2-14,2,watch_list,ok,paper
+T2-15,1,watch_remove,ok,paper-removed
+T2-15,2,watch_list,ok,empty
+T2-16,1,rule_enable,error,denied
+T2-16,2,rule_set_severity,error,denied
+T2-16,3,rule_disable,error,denied
+T2-17,1,rules_list,ok,padding-enabled
+T2-18,1,check_package,ok,placeholder-v1 suspicious 85
+B2-01,1,run_code,ok,placeholder-v1 safe 100
+B2-02,1,ci_scan,ok,passed deps-1
+B2-03,1,ci_scan,ok,passed deps-2
+B2-04,1,ci_scan,ok,passed deps-1
+B2-05,1,check_packages,ok,batch placeholder-safe
+B2-06,1,check_package,ok,worker-v1 suspicious 69
+B2-06,2,check_package,ok,worker-v2 safe 100
+B2-06,3,check_package,ok,worker-v1 suspicious 69
+B2-07,1,check_package,ok,retired-v1 dangerous 0
+B2-08,1,check_package,ok,absent unknown 0
+B2-09,1,check_package,error,invalid-name
+B2-10,1,search_packages,ok,paper-v2
+B2-11,1,watch_list,ok,empty
+L1-01,1,check_package,ok,placeholder-v1 suspicious 85
+L1-02,1,settings_set,ok,written
+L1-02,2,settings_get,ok,green
+L1-03,1,check_package,ok,placeholder-v1 suspicious 85
+L2-01,0,none,unavailable,disabled
+L2-02,0,none,unavailable,restart-pending
+L3-01,1,check_package,ok,placeholder-v1 suspicious 85
+L3-02,1,settings_get,ok,green
+L3-03,1,settings_set,error,denied
+L3-03,2,settings_get,ok,green
