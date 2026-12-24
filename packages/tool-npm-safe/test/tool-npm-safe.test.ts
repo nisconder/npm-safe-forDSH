@@ -817,12 +817,45 @@ describe('tool-npm-safe plugin', () => {
       const gate = capturedListeners.find((l) => l.event === 'tools/pre-execute')
       expect(gate).toBeDefined()
       const next = vi.fn(async () => ({ kind: 'allow' as const }))
-      const decision = await gate!.listener({ name: 'rule_disable' } as any, next)
+      const decision = await gate!.listener({ name: 'rule_disable', arguments: { ruleId: 'install-script' } }, next)
       expect(decision).toEqual({
         kind: 'ask',
         reason: expect.stringContaining('rule_disable'),
       })
-      expect(next).not.toHaveBeenCalled()
+      expect(decision.reason).toContain('install-script')
+      expect(next).toHaveBeenCalledOnce()
+    })
+
+    it.each([{ kind: 'deny', reason: 'blocked' }, { kind: 'cancel' }, { kind: 'ask', reason: 'host' }])(
+      'preserves a downstream $kind decision unchanged', async decision => {
+        const gate = capturedListeners.find(l => l.event === 'tools/pre-execute')!
+        expect(await gate.listener({ name: 'rule_disable' }, async () => decision)).toBe(decision)
+      },
+    )
+
+    it('identifies the requested severity without echoing control characters', async () => {
+      const gate = capturedListeners.find(l => l.event === 'tools/pre-execute')!
+      const decision = await gate.listener({
+        name: 'rule_set_severity', arguments: { ruleId: 'install\nscript\u202e', severity: 'critical' },
+      }, async () => ({ kind: 'allow' }))
+      expect(decision.kind).toBe('ask')
+      expect(decision.reason).toContain('critical')
+      expect(decision.reason).not.toMatch(/[\r\n\u202e]/)
+    })
+
+    it.each(['rule_enable', 'rule_disable', 'rule_set_severity'])('rejects unknown rules in %s', async name => {
+      const tool = capturedTools.find(t => t.name === name)
+      const args = { ruleId: 'unknown', ...(name === 'rule_set_severity' && { severity: 'critical' }) }
+      await expect(tool.execute(args)).rejects.toThrow('Unknown rule')
+      expect(engine.setRuleEnabled).not.toHaveBeenCalled()
+      expect(engine.setRuleSeverity).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['api_key', 'test'], ['custom.accessToken', 'value'], ['proxy', 'https://test:abc@proxy.invalid/'],
+    ])('redacts credential-like setting %s', async (key, value) => {
+      engine.getSetting.mockResolvedValueOnce(value)
+      expect(await capturedTools.find(t => t.name === 'settings_get').execute({ key })).toBe(key + '=(redacted)')
     })
 
     it('approval gate passes read-only tools through to next()', async () => {
@@ -889,12 +922,18 @@ describe('tool-npm-safe plugin', () => {
       await expect(tool.execute({ key: 'bad key!' })).rejects.toThrow('Invalid setting key')
     })
 
-    it('watch_add clips the echoed package name', async () => {
-      const tool = capturedTools.find((t) => t.name === 'watch_add')
-      const result = await tool.execute({ name: 'n'.repeat(500) }, { signal: new AbortController().signal })
-      expect(result.length).toBeLessThanOrEqual(230)
-      expect(result).not.toContain('n'.repeat(300))
-    })
+    it.each(['..', 'a@1.0.0', 'x'.repeat(215), '@scope/', 'repo/project', 'file:../x', 'bad\nname', ''])(
+      'refuses invalid registry identifiers before any network call (%s)', async name => {
+        for (const operation of ['watch_add', 'check_package', 'check_packages']) {
+          const tool = capturedTools.find(t => t.name === operation)
+          const args = operation === 'check_packages' ? { names: ['a', name] } : { name }
+          await expect(tool.execute(args, { signal: new AbortController().signal })).rejects.toThrow('npm package name')
+        }
+        expect(engine.checkPackage).not.toHaveBeenCalled()
+        expect(engine.checkPackages).not.toHaveBeenCalled()
+        expect(engine.addToWatchlist).not.toHaveBeenCalled()
+      },
+    )
 
     it('does not add an unavailable package or persist after cancellation', async () => {
       const tool = capturedTools.find((t) => t.name === 'watch_add')

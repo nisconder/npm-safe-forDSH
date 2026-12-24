@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
@@ -9,6 +11,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import Jobs from '@deepseek-ai/dsh-jobs-local'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import { createIndex, createRegistry } from './registry-fixture.mjs'
+import { exerciseAgentTurn } from './agent-turn.mjs'
 
 assert.equal(realpathSync(homedir()), realpathSync(import.meta.dirname), 'Run with pnpm run test:host')
 const registry = createRegistry()
@@ -122,6 +125,33 @@ test('a new watch target is checked first, then actually refreshed even while fr
   assert.equal(await success('watch_list'), '(empty)')
 })
 
+test('the host can veto a mutation even when the user approval channel would allow it', async () => {
+  const before = approvals.length
+  const stop = ctx.on('tools/pre-execute', async (exec, next) => exec.name === 'settings_set'
+    ? { kind: 'deny', reason: 'profile is read-only' } : next())
+  try {
+    const result = await invoke('settings_set', { key: 'locale', value: 'blocked' })
+    assert.equal(result.isError, true)
+    assert.match(result.error.message, /profile is read-only/)
+    assert.equal(approvals.length, before)
+    assert.equal(await success('settings_get', { key: 'locale' }), 'locale=(unset)')
+  } finally {
+    stop()
+  }
+})
+
+test('approvals identify their target, unknown rules fail, and settings are not echoed', async () => {
+  const before = await success('rules_list')
+  const result = await invoke('rule_disable', { ruleId: 'no-such-rule' })
+  assert.equal(result.isError, true)
+  assert.match(result.error.message, /Unknown rule/)
+  assert.equal(await success('rules_list'), before)
+  await success('settings_set', { key: 'test.display', value: 'not-in-reason' })
+  assert.match(approvals.at(-1).reason, /test\.display/)
+  assert.doesNotMatch(approvals.at(-1).reason, /not-in-reason/)
+  assert.equal(await success('settings_get', { key: 'test.display' }), 'test.display=not-in-reason')
+})
+
 // Block at a known request boundary. Timers can cancel the test but never decide its outcome.
 function pauseFetch(name) {
   const started = Promise.withResolvers()
@@ -170,6 +200,36 @@ test('the job survives dispatch, then its owner can cancel the registry request'
     registry.faults.delete(name)
     await success('watch_remove', { name })
   }
+})
+
+test('plugin unload stops a pending foreground scan and background job before reopening SQLite', { timeout: 8000 }, async () => {
+  const name = 'fixture-paper'
+  const other = 'fixture-worker'
+  await success('watch_add', { name })
+  const waitingJob = pauseFetch(name)
+  const waitingScan = pauseFetch(other)
+  const caller = new AbortController()
+  const rescue = AbortSignal.timeout(4000)
+  const scan = invoke('check_package', { name: other, forceRefresh: true }, AbortSignal.any([caller.signal, rescue]))
+  const { jobId } = await success('refresh_all')
+  const [jobSignal, scanSignal] = await Promise.all([waitingJob, waitingScan])
+  try {
+    await fiber.dispose()
+    assert.equal(caller.signal.aborted, false)
+    assert.equal(rescue.aborted, false)
+    assert.equal(jobSignal.aborted, true, 'refresh request still running')
+    assert.equal(scanSignal.aborted, true, 'scan request still running')
+    assert.equal((await scan).isError, true)
+    assert.equal((await ctx.jobs.wait(jobId, 3000, agent.id)).status, 'killed')
+  } finally {
+    caller.abort()
+    await scan
+    registry.faults.delete(name)
+    registry.faults.delete(other)
+    fiber = await ctx.plugin(plugin)
+    await success('watch_remove', { name })
+  }
+  assert.equal(await success('watch_list'), '(empty)')
 })
 
 test('deep selection, schema validation, integrity, evidence and rendering survive packing', async () => {
@@ -270,6 +330,17 @@ test('local-first reports startup gaps separately from byte coverage and carries
   assert.match(batch, /missing-entry/)
   assert.match(batch, /deep failed/)
   assert.match(batch, /advisories no-match/)
+})
+
+test('the real AgentLoop returns evidence and a denied mutation to subsequent provider steps', { timeout: 9000 }, async () => {
+  answer = 'rejected'
+  try {
+    const fromKit = createRequire(import.meta.resolve('@deepseek-ai/dsh-agent-loop-testkit'))
+    await exerciseAgentTurn(ctx, project, await import(pathToFileURL(fromKit.resolve('@deepseek-ai/dsh-llm'))))
+    assert.equal(await success('settings_get', { key: 'test.nochange' }), 'test.nochange=(unset)')
+  } finally {
+    answer = 'allowed-once'
+  }
 })
 
 test('approved configuration updates persist across plugin unload and reload', async () => {

@@ -26,6 +26,26 @@ const MAX_SEARCH_RESULTS = 50
 const MAX_SETTING_KEY = 100
 const MAX_SETTING_VALUE = 1_000
 const SETTING_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9._-]*$/
+const SECRET_SETTING = /(?:api[-_.]?key|auth(?:orization)?|credential|password|private[-_.]?key|secret|token)/i
+
+function validateName(name: string): void {
+  // A registry identifier here is never a URL, file path or combined name@version spec.
+  if (name.length > MAX_NAME || !/^(?:@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/i.test(name) ||
+    name.split('/').some(part => /^@?\.{1,2}$/.test(part))) {
+    throw new Error('Expected an npm package name or @scope/name, with the version supplied separately')
+  }
+}
+
+function approvalTarget(exec: ToolExecution): string {
+  if (!exec.arguments || typeof exec.arguments !== 'object') return ''
+  const args = exec.arguments as Record<string, unknown>
+  const target = exec.name.startsWith('rule_') ? args.ruleId
+    : exec.name === 'settings_set' ? args.key : args.name
+  if (typeof target !== 'string') return ''
+  const change = exec.name === 'rule_set_severity' && typeof args.severity === 'string'
+    ? ' to ' + clip(args.severity, 10) : ''
+  return ' for ' + JSON.stringify(clip(target, MAX_NAME)) + change
+}
 
 // Tools that persist changes to the shared scanner configuration. Scan output
 // echoes package-controlled text, so a prompt-injected model must not be able
@@ -39,6 +59,8 @@ const MUTATING_TOOLS = new Set([
   'watch_add',
   'watch_remove',
 ])
+
+const FOREGROUND_SCANS = new Set(['check_package', 'check_packages', 'search_packages', 'ci_scan', 'watch_add'])
 
 const LOCAL_FIRST = {
   type: 'boolean',
@@ -55,13 +77,37 @@ function scanMode(args: { deep?: boolean; localFirst?: boolean }) {
 export function apply(ctx: Context) {
   // 引擎实例在插件挂载时创建，卸载时关闭（释放 SQLite 连接与调度定时器）。
   const engine = new NpmSafeEngine()
-  // Jobs outlive the initiating tool call. The plugin owns the engine and must
-  // drain its own jobs before closing SQLite, even if the jobs service stays up.
+  function requireRule(ruleId: string) {
+    if (!engine.listRules().some(rule => rule.id === ruleId)) {
+      throw new Error('Unknown rule: ' + clip(ruleId, MAX_LABEL))
+    }
+  }
+  // The host can unload a plugin while dispatch and jobs continue. Keep the
+  // engine open until both kinds of work have observed cancellation.
+  const lifetime = new AbortController()
+  const foreground = new Set<Promise<void>>()
   const refreshes = new Map<AbortController, Promise<JobOutcome>>()
   ctx.effect(() => () => {
-    if (!refreshes.size) return engine.close()
+    lifetime.abort()
     for (const controller of refreshes.keys()) controller.abort()
-    return Promise.allSettled(refreshes.values()).then(() => engine.close())
+    if (!foreground.size && !refreshes.size) return engine.close()
+    return Promise.allSettled([...foreground, ...refreshes.values()]).then(() => engine.close())
+  })
+
+  ctx.on('tools/execute', async (exec, next) => {
+    if (!FOREGROUND_SCANS.has(exec.name)) return next()
+    const caller = exec.signal
+    const done = Promise.withResolvers<void>()
+    foreground.add(done.promise)
+    try {
+      exec.signal = AbortSignal.any([caller, lifetime.signal])
+      exec.signal.throwIfAborted()
+      return await next()
+    } finally {
+      exec.signal = caller
+      foreground.delete(done.promise)
+      done.resolve()
+    }
   })
 
   // Approval gate: mutating tools require explicit user confirmation before
@@ -69,14 +115,14 @@ export function apply(ctx: Context) {
   // denied, so a prompt-injected model cannot silently disable rules or rewrite
   // persisted settings.
   ctx.on('tools/pre-execute', async (exec: ToolExecution, next) => {
-    if (MUTATING_TOOLS.has(exec.name)) {
-      return {
-        kind: 'ask' as const,
-        reason: `npm-safe: ${exec.name} persists a scanner configuration change`,
-      }
+    const decision = await next()
+    // Retain the host's own denial, cancellation or existing approval request.
+    if (decision.kind !== 'allow' || !MUTATING_TOOLS.has(exec.name)) return decision
+    return {
+      kind: 'ask' as const,
+      reason: `npm-safe: ${exec.name} persists a change${approvalTarget(exec)}`,
     }
-    return next()
-  })
+  }, { prepend: true })
 
   // 1. check_package：前台工具，转发 exec.signal。
   ctx.tools.register(defineTool({
@@ -188,6 +234,7 @@ export function apply(ctx: Context) {
       },
     },
     async execute(args, exec) {
+      validateName(args.name)
       const result = await engine.checkPackage(args.name, {
         version: args.version,
         forceRefresh: args.forceRefresh ?? false,
@@ -227,6 +274,7 @@ export function apply(ctx: Context) {
       if (args.names.length > MAX_BATCH_SIZE) {
         throw new Error(`Too many packages: ${args.names.length} (max ${MAX_BATCH_SIZE})`)
       }
+      args.names.forEach(validateName)
       const concurrency = args.concurrency === undefined
         ? undefined
         : Math.max(1, Math.min(MAX_CONCURRENCY, Math.floor(args.concurrency)))
@@ -277,6 +325,7 @@ export function apply(ctx: Context) {
     async execute(args, exec) {
       // The watchlist references a cached package. Match the CLI's first-use
       // behavior, including a clear failure for a missing package.
+      validateName(args.name)
       const checked = await engine.checkPackage(args.name, { signal: exec.signal })
       exec.signal.throwIfAborted()
       if (!checked.exists) throw new Error(`Package not found: ${clip(args.name, MAX_NAME)}`)
@@ -340,6 +389,7 @@ export function apply(ctx: Context) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
+      requireRule(args.ruleId)
       engine.setRuleEnabled(args.ruleId, true)
       return `Enabled rule ${clip(args.ruleId, MAX_LABEL)}`
     },
@@ -356,6 +406,7 @@ export function apply(ctx: Context) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
+      requireRule(args.ruleId)
       engine.setRuleEnabled(args.ruleId, false)
       return `Disabled rule ${clip(args.ruleId, MAX_LABEL)}`
     },
@@ -378,6 +429,7 @@ export function apply(ctx: Context) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
+      requireRule(args.ruleId)
       engine.setRuleSeverity(args.ruleId, args.severity as Severity)
       return `Rule ${clip(args.ruleId, MAX_LABEL)} severity set to ${args.severity}`
     },
@@ -386,7 +438,7 @@ export function apply(ctx: Context) {
   // 6. 设置：settings_get / settings_set。
   ctx.tools.register(defineTool({
     name: 'settings_get',
-    description: 'Read an engine setting.',
+    description: 'Read an engine setting. Credential fields and authenticated URLs are redacted.',
     parameters: {
       key: { type: 'string', required: true, description: 'Setting key' },
     },
@@ -399,6 +451,9 @@ export function apply(ctx: Context) {
         throw new Error(`Invalid setting key: ${clip(args.key, MAX_LABEL)}`)
       }
       const value = await engine.getSetting(args.key)
+      if (value !== null && (SECRET_SETTING.test(args.key) || /:\/\/[^/\s?#]+@/.test(value))) {
+        return args.key + '=(redacted)'
+      }
       return `${args.key}=${value === null ? '(unset)' : clip(value, MAX_SETTING_VALUE)}`
     },
   }))
@@ -506,6 +561,7 @@ export function apply(ctx: Context) {
           const { signal } = controller
           const done = (async (): Promise<JobOutcome> => {
             try {
+              if (lifetime.signal.aborted) return { status: 'killed', detail: 'Plugin unloaded' }
               // The shared refreshAll polls stale cache entries, which can
               // include unwatched packages and omit recently watched ones.
               const names = await engine.getWatchlist()

@@ -66,7 +66,7 @@ try {
     }))
   }
   const suite = cli ? 'cli.test.mjs' : profile ? 'profile.test.mjs' : 'host.test.mjs'
-  for (const file of [suite, 'registry-fixture.mjs', ...(cli ? ['cli-probe.mjs'] : [])]) {
+  for (const file of [suite, 'registry-fixture.mjs', 'agent-turn.mjs', ...(cli ? ['cli-probe.mjs'] : [])]) {
     copyFileSync(join(root, 'scripts/host', file), join(hostRoot, file))
   }
   const env = {

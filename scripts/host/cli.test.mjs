@@ -68,7 +68,7 @@ test('the real CLI selects the packed layer, dispatches through the booted profi
     'fs-local', 'working-directory', 'working-directory-context', 'tools', 'tool-registry-native',
     'agent', 'jobs-local', 'agent-loop', 'user-approval']
   const insert = services.map(service => ({ id: 'e2e-' + service, name: '@deepseek-ai/dsh-' + service }))
-  for (const file of ['cli-probe.mjs', 'registry-fixture.mjs']) {
+  for (const file of ['cli-probe.mjs', 'registry-fixture.mjs', 'agent-turn.mjs']) {
     copyFileSync(join(import.meta.dirname, file), join(dir, file))
   }
   insert.push({ id: 'e2e-probe', name: './cli-probe.mjs' })

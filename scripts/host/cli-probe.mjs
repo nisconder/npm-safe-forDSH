@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRegistry } from './registry-fixture.mjs'
+import { exerciseAgentTurn } from './agent-turn.mjs'
 
 export const name = 'npm-safe-cli-test'
-export const inject = ['tools', 'jobs', 'agentLoop', 'workingDirectory', 'appReady', 'appExit']
+export const inject = ['tools', 'jobs', 'llm', 'agentLoop', 'workingDirectory', 'appReady', 'appExit']
 export function apply(ctx) {
   ctx.appReady.onReady(() => {
     run(ctx).then(() => ctx.appExit(0), error => {
@@ -74,6 +75,9 @@ async function run(ctx) {
     assert.equal(job.isError, false, job.error?.message)
     assert.equal((await ctx.jobs.wait(job.value.jobId, 5000, agent.id)).status, 'completed')
     assert.equal((await call('watch_remove', watch)).value, 'Unwatched fixture-paper')
+    answer = 'rejected'
+    await exerciseAgentTurn(ctx, project, await import('@deepseek-ai/dsh-llm'))
+    assert.equal((await call('settings_get', { key: 'test.nochange' })).value, 'test.nochange=(unset)')
     assert.deepEqual(registry.unexpected, [])
     console.log('DSH_NATIVE_SCAN_PASSED')
   } finally {
