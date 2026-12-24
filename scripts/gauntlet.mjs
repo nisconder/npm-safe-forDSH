@@ -24,8 +24,8 @@ if (args.help) {
     '  --profile-host DIR   also exercise this installed profile manager (repeatable)',
     '  --cli DIR            add CLI, stock profiles, ACP, headless, SDKs and read-only run_code',
     '  --web                serve an authenticated Web session on loopback only (requires --cli)',
-    '  --candidate-cache D  use a prepared offline cache for a full single-pack install (requires --cli)',
-    '  --trial-core FILE    also stage and install a separate private scanner trial (requires --candidate-cache)',
+    '  --candidate-cache D  install single packs in each host from a prepared offline cache',
+    '  --trial-core FILE    also stage and install a private scanner trial on all hosts (requires --candidate-cache)',
     '  --live-registry      explicitly fetch is-number@7.0.0 in the CLI (requires --cli)',
     'All host paths must contain node_modules. No host is downloaded or installed.',
   ].join('\n'))
@@ -35,9 +35,9 @@ const rounds = Number(args.rounds)
 assert.ok(/^[1-9]\d*$/.test(args.rounds) && Number.isSafeInteger(rounds), '--rounds must be a positive integer')
 assert.ok(!args['live-registry'] || args.cli, '--live-registry requires --cli')
 assert.ok(!args.web || args.cli, '--web requires --cli')
-assert.ok(args['candidate-cache'] === undefined || (args.cli && args['candidate-cache']), '--candidate-cache requires --cli and a cache path')
+assert.ok(args['candidate-cache'] !== '', '--candidate-cache requires a cache path')
 const trialPath = args['trial-core']
-assert.ok(trialPath === undefined || (trialPath && args['candidate-cache']), '--trial-core requires --cli and --candidate-cache')
+assert.ok(trialPath === undefined || (trialPath && args['candidate-cache']), '--trial-core requires --candidate-cache')
 assert.ok(args.cli !== '' && args.out !== '' && [...args.host, ...args['profile-host']].every(Boolean), 'Expected a directory')
 assert.match(process.env.npm_execpath ?? '', /pnpm\.(?:c?js|mjs)$/i, 'Use pnpm run gauntlet')
 const manifest = file => JSON.parse(readFileSync(join(root, file), 'utf8'))
@@ -49,7 +49,7 @@ delete env.FORCE_COLOR
 const scratch = mkdtempSync(join(tmpdir(), 'npm-safe-gauntlet-'))
 const artifacts = join(scratch, 'staged')
 const trials = join(scratch, 'trial')
-const sessions = [
+const hostsToTest = [
   ['host', []],
   ['profile', ['--profile']],
   ...args.host.map(dir => ['host', [resolve(dir)]]),
@@ -57,12 +57,17 @@ const sessions = [
 ]
 if (args.cli) {
   const cli = ['--cli', resolve(args.cli), '--ptc', '--headless', '--sdk', '--acp']
-  if (args['candidate-cache']) cli.push('--candidate-cache', resolve(args['candidate-cache']))
   if (args['live-registry']) cli.push('--live-registry')
   if (args.web) cli.push('--web')
-  sessions.push(['cli', cli])
-  if (trialPath) sessions.push(['cli-trial', [...cli, '--trial-core', resolve(trialPath)]])
+  hostsToTest.push(['cli', cli])
 }
+const install = args['candidate-cache'] ? ['--candidate-cache', resolve(args['candidate-cache'])] : []
+const sessions = hostsToTest.flatMap(([stage, flags]) => {
+  const base = [...flags, ...install]
+  const both = [[stage, base]]
+  if (trialPath) both.push([stage + '-trial', [...base, '--trial-core', resolve(trialPath)]])
+  return both
+})
 
 function run(stage, argv, round) {
   console.log('\n== ' + stage + (round ? ' (' + round + '/' + rounds + ')' : '') + ' ==')
@@ -88,6 +93,13 @@ function run(stage, argv, round) {
     record.plugin = versions?.[2]
     record.scanner = versions?.[3]
     assert.ok(record.dsh, 'No DSH release identified')
+    if (args['candidate-cache']) {
+      const match = result.stdout.match(/^Verified (\d+) installed candidate files/m)
+      assert.ok(Number(match?.[1]) > 0, 'No package-level file verification')
+      record.installedFiles = Number(match[1])
+      assert.equal(record.plugin.includes('-trial.'), stage.endsWith('-trial'))
+      assert.equal(record.scanner.includes('-trial.'), stage.endsWith('-trial'))
+    }
   }
   if (stage === 'cli' || stage === 'cli-trial') {
     const output = result.stdout
@@ -114,7 +126,7 @@ function run(stage, argv, round) {
     }
     assert.ok(record.pass > 0 && !record.fail && !record.cancelled, 'No successful run')
     if (record.skipped) {
-      assert.ok(stage === 'host' && record.skipped === 1 &&
+      assert.ok((stage === 'host' || stage === 'host-trial') && record.skipped === 1 &&
         result.stdout.includes('This DSH release only supports a local working directory'), 'Unexpected skipped test')
     }
   }
@@ -143,7 +155,7 @@ try {
   if (trialPath) run('pack private trial', ['scripts/pack-adapters.mjs', '--trial-core', resolve(trialPath), trials])
   for (let round = 1; round <= rounds; round++) {
     for (const [stage, flags] of sessions) {
-      const dir = stage === 'cli-trial' ? trials : artifacts
+      const dir = stage.endsWith('-trial') ? trials : artifacts
       run(stage, ['scripts/test-packed.mjs', ...flags, '--verify-packs', dir], round)
     }
   }
@@ -156,6 +168,7 @@ try {
   const report = {
     completedAt: new Date().toISOString(), platform: process.platform, arch: process.arch, node: process.version,
     version, scanner: manifest('vendor/core-release.json'), rounds, stages, sha512: files, trial,
+    hostInstall: args['candidate-cache'] ? 'single-pack-offline-existing-native-binding' : 'paired-packs-linked-scanner',
     cli: args.cli ? {
       install: args['candidate-cache'] ? 'single-pack-offline-existing-native-binding' : 'paired-packs-linked-scanner',
       headless: true, sdk: true, sdkPreset: true, acp: true, ptc: true,

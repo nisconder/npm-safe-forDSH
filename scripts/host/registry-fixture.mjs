@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 
 function archive(root, manifest, files) {
@@ -16,9 +16,9 @@ function archive(root, manifest, files) {
 }
 
 export function createIndex() {
-  const require = createRequire(import.meta.resolve('@npm-safe/core'))
-  const Database = require('better-sqlite3')
-  const db = new Database(process.env.NPM_SAFE_MALWARE_INDEX)
+  // Seed independently of the scanner. A private trial deliberately has no
+  // top-level @npm-safe/core for test code to resolve.
+  const db = new DatabaseSync(process.env.NPM_SAFE_MALWARE_INDEX)
   try {
     db.exec(`
       PRAGMA application_id = 0x4E534D49;

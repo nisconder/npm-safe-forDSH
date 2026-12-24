@@ -2,6 +2,11 @@
 // All tests are offline unless --cli <host> --live-registry is explicitly requested.
 import assert from 'node:assert/strict'
 import { archiveNames, packAdapters, packCandidate } from './pack-adapters.mjs'
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { gunzipSync } from 'node:zlib'
+import { readCoreArchive, readEntries } from './core-archive.mjs'
+import { verifyCandidate, cachePaths } from './host/installed-candidate.mjs'
 import { trialCore } from './trial-core.mjs'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -25,12 +30,14 @@ const { values: args, positionals } = parseArgs({
 const cli = args.cli !== undefined
 assert.ok(cli ? args.cli && !args.profile && !positionals.length : positionals.length <= 1,
   'Choose [--profile] [host-dir] or --cli <host-dir>')
-for (const key of ['live-registry', 'candidate-cache', 'ptc', 'headless', 'sdk', 'acp', 'web']) {
+for (const key of ['live-registry', 'ptc', 'headless', 'sdk', 'acp', 'web']) {
   if (args[key] !== undefined) assert.ok(cli && args[key], '--' + key + ' requires --cli <host-dir>')
 }
 const profile = cli || args.profile
+const cache = args['candidate-cache']
+assert.ok(cache !== '' && args['trial-core'] !== '', 'Expected a cache directory and a trial file when specified')
 if (args['trial-core'] !== undefined) {
-  assert.ok(cli && args['candidate-cache'], '--trial-core requires an isolated --cli and --candidate-cache')
+  assert.ok(cache, '--trial-core requires --candidate-cache')
 }
 const dev = args['dev-core']
 if (dev !== undefined) {
@@ -50,17 +57,46 @@ function link(directory, name, source = join(directory, 'node_modules', name)) {
   symlinkSync(realpathSync(source), target, 'junction')
 }
 
+async function expectInstall(local, release, trial) {
+  const checksums = {}
+  const record = (prefix, entries) => {
+    for (const [key, bytes] of entries) {
+      checksums[prefix + '/' + key.slice('package/'.length)] = createHash('sha512').update(bytes).digest('hex')
+    }
+  }
+  record(local.name, readEntries(gunzipSync(readFileSync(join(scratch, 'candidate.tgz')), { maxOutputLength: 50 * 1024 * 1024 })))
+  if (!trial) {
+    const archive = await readCoreArchive(join(root, 'vendor', release.filename))
+    assert.equal(archive.integrity, release.integrity)
+    record(release.name, archive.entries)
+  }
+  writeFileSync(join(scratch, 'expected-install.json'), JSON.stringify({
+    name: local.name, version: local.version, scanner: trial?.pkg.version ?? release.version,
+    trial: trial?.source, checksums,
+  }))
+}
+
+function installInHost(local, env) {
+  writeFileSync(join(scratch, 'package.json'), JSON.stringify({
+    name: 'npm-safe-test-host', private: true, version: '0.0.0', dependencies: { [local.name]: 'file:./candidate.tgz' },
+  }))
+  writeFileSync(join(scratch, 'pnpm-workspace.yaml'), [
+    'packages:', '  - .', 'nodeLinker: hoisted', 'autoInstallPeers: false', 'ignoreScripts: true', 'offline: true', '',
+  ].join('\n'))
+  execFileSync(process.execPath, [pnpm, 'install', '--offline', '--ignore-scripts', '--no-frozen-lockfile'], {
+    cwd: scratch, env: { ...env, ...cachePaths(env.TEST_CANDIDATE_CACHE), CI: 'true' },
+    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, timeout: 45_000,
+  })
+  verifyCandidate(scratch, scratch, true, env.TEST_NATIVE_BINDING)
+}
+
 try {
-  const pair = packAdapters(scratch, profile ? join(scratch, 'inspect') : modules)
+  const pair = packAdapters(scratch, profile || cache ? join(scratch, 'inspect') : modules)
   const { plugin, release } = pair
   const trial = await trialCore(args['trial-core'])
-  const local = profile && packCandidate(scratch, pair, trial)
-  if (trial) {
-    console.log('PRIVATE TRIAL: ' + trial.pkg.version + ' (not a release verification)')
-    writeFileSync(join(scratch, 'trial-core.json'), JSON.stringify({
-      source: trial.source, version: trial.pkg.version, checksums: trial.checksums,
-    }))
-  }
+  const local = (profile || cache) && packCandidate(scratch, pair, trial)
+  if (trial) console.log('PRIVATE TRIAL: ' + trial.pkg.version + ' (not a release verification)')
+  if (cache) await expectInstall(local, release, trial)
   if (args['verify-packs'] !== undefined) {
     const archives = archiveNames(pair, local)
     for (const [file, filename] of archives) {
@@ -69,11 +105,28 @@ try {
     }
     console.log('Verified identical bytes for ' + archives.length + ' staged archives')
   }
-  link(join(root, 'packages/core'), release.name, dev)
-  const scanner = readJson(join(modules, release.name, 'package.json'))
+  const source = realpathSync(dev ?? join(root, 'packages/core/node_modules', release.name))
+  const scanner = readJson(join(source, 'package.json'))
   assert.equal(scanner.name, release.name)
-  if (dev) console.log('DEVELOPMENT CORE (linked only, not a release verification): ' + realpathSync(dev))
+  if (dev) console.log('DEVELOPMENT CORE (linked only, not a release verification): ' + source)
   else assert.equal(scanner.version, release.version)
+  const env = {
+    HOME: scratch, USERPROFILE: scratch, TMP: scratch, TEMP: scratch, TMPDIR: scratch,
+    NPM_SAFE_NO_UPDATE_CHECK: '1', NPM_SAFE_MALWARE_INDEX: join(scratch, 'index.sqlite'),
+    DSH_HOME: join(scratch, '.dsh'), DSH_TELEMETRY_DISABLED: '1', TEST_PNPM: pnpm,
+    XDG_CONFIG_HOME: join(scratch, 'config'), XDG_CACHE_HOME: join(scratch, 'cache'),
+    LOCALAPPDATA: join(scratch, 'Local'), APPDATA: join(scratch, 'Roaming'),
+  }
+  for (const key of ['PATH', 'SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR', 'LANG']) {
+    if (process.env[key]) env[key] = process.env[key]
+  }
+  if (cache) {
+    env.TEST_CANDIDATE_CACHE = realpathSync(cache)
+    env.TEST_NATIVE_BINDING = createRequire(join(source, 'package.json')).resolve('better-sqlite3/package.json')
+    if (!profile) installInHost(local, env)
+  } else {
+    link(null, release.name, source)
+  }
   const dependencies = {}
   const versions = new Set()
   const peers = [...Object.keys(plugin.peerDependencies), '@deepseek-ai/dsh-agent-loop-testkit',
@@ -86,7 +139,7 @@ try {
     if (name.startsWith('@deepseek-ai/dsh')) versions.add(dependencies[name])
   }
   assert.equal(versions.size, 1, 'DSH testkit and peers must belong to a single release')
-  const installedVersion = args['candidate-cache'] ? local.version : plugin.version
+  const installedVersion = cache ? local.version : plugin.version
   console.log(`DSH ${[...versions][0]}, plugin ${installedVersion}, shared scanner ${trial?.pkg.version ?? scanner.version}`)
   if (profile) {
     writeFileSync(join(hostRoot, 'package.json'), JSON.stringify({
@@ -94,16 +147,11 @@ try {
     }))
   }
   const suite = cli ? 'cli.test.mjs' : profile ? 'profile.test.mjs' : 'host.test.mjs'
-  const clients = cli ? ['cli-probe.mjs', 'cli-provider.mjs', 'web-probe.mjs', 'sdk-client.mjs', 'acp-client.mjs'] : []
-  for (const file of [suite, 'registry-fixture.mjs', 'agent-turn.mjs', ...clients]) {
+  const clients = cli
+    ? ['cli-probe.mjs', 'cli-provider.mjs', 'web-probe.mjs', 'sdk-client.mjs', 'acp-client.mjs']
+    : profile ? ['profile-boot.mjs'] : []
+  for (const file of [suite, 'registry-fixture.mjs', 'agent-turn.mjs', 'installed-candidate.mjs', ...clients]) {
     copyFileSync(join(root, 'scripts/host', file), join(hostRoot, file))
-  }
-  const env = {
-    HOME: scratch, USERPROFILE: scratch, TMP: scratch, TEMP: scratch, TMPDIR: scratch,
-    NPM_SAFE_NO_UPDATE_CHECK: '1', NPM_SAFE_MALWARE_INDEX: join(scratch, 'index.sqlite'),
-    DSH_HOME: join(scratch, '.dsh'), DSH_TELEMETRY_DISABLED: '1', TEST_PNPM: pnpm,
-    XDG_CONFIG_HOME: join(scratch, 'config'), XDG_CACHE_HOME: join(scratch, 'cache'),
-    LOCALAPPDATA: join(scratch, 'Local'), APPDATA: join(scratch, 'Roaming'),
   }
   if (args['live-registry']) env.TEST_LIVE_REGISTRY = '1'
   if (args.ptc) env.TEST_PTC = '1'
@@ -111,10 +159,6 @@ try {
   if (args.sdk) env.TEST_SDK = '1'
   if (args.acp) env.TEST_ACP = '1'
   if (args.web) env.TEST_WEB = '1'
-  if (args['candidate-cache']) env.TEST_CANDIDATE_CACHE = realpathSync(args['candidate-cache'])
-  for (const key of ['PATH', 'SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR', 'LANG']) {
-    if (process.env[key]) env[key] = process.env[key]
-  }
   execFileSync(process.execPath, ['--test', '--test-reporter=spec', join(hostRoot, suite)], {
     cwd: scratch, stdio: 'inherit', env, timeout: cli ? 360_000 : 90_000,
   })
