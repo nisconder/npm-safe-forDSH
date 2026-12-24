@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -110,6 +111,7 @@ function run(stage, argv, round) {
     const suites = [...result.stdout.matchAll(/\bTests\s+(\d+) passed\s+\((\d+)\)/g)]
     // The pinned Vitest version prints one summary per workspace package.
     assert.equal(suites.length, 2, 'Expected both unit suites with no skipped tests')
+    assert.ok(suites.every(([, passed, total]) => Number(passed) > 0 && passed === total), 'Incomplete unit suite')
     record.pass = suites.reduce((count, match) => count + Number(match[1]), 0)
   }
   if (stage === 'upgrade') {
@@ -150,12 +152,13 @@ function run(stage, argv, round) {
     }
   }
   if (round || argv[0] === '--test') {
-    for (const field of ['pass', 'fail', 'skipped', 'cancelled']) {
+    for (const field of ['tests', 'pass', 'fail', 'skipped', 'cancelled', 'todo']) {
       const matches = result.stdout.match(new RegExp('\\b' + field + ' (\\d+)\\s*$', 'm'))
       assert.ok(matches, 'Missing test count for ' + field)
       record[field] = Number(matches[1])
     }
-    assert.ok(record.pass > 0 && !record.fail && !record.cancelled, 'No successful run')
+    assert.ok(record.pass > 0 && !record.fail && !record.cancelled && !record.todo, 'Incomplete test run')
+    assert.equal(record.tests, record.pass + record.skipped, 'Inconsistent test counts')
     if (record.skipped) {
       assert.ok((stage === 'host' || stage === 'host-trial') && record.dsh === '0.2.2-rc.3' && record.skipped === 1 &&
         result.stdout.includes('This DSH release only supports a local working directory'), 'Unexpected skipped test')
@@ -220,5 +223,5 @@ try {
   writeFileSync(join(out, 'gauntlet-report.json'), JSON.stringify(report, null, 2) + '\n')
   console.log('\nPassed ' + stages.length + ' stages. Verified packages and report in ' + out)
 } finally {
-  rmSync(scratch, { recursive: true, force: true, maxRetries: 3 })
+  await rm(scratch, { recursive: true, force: true, maxRetries: 3 })
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -13,6 +14,21 @@ const release = JSON.parse(readFileSync(join(root, 'vendor/core-release.json'), 
 const archivePath = join('vendor', release.filename)
 const archive = readFileSync(join(root, archivePath))
 const tar = gunzipSync(archive)
+
+test('a failed pack cleans its staging directory under a Unicode temp path', t => {
+  // On Windows with Node 24.9.0, recursive rmSync({ force: true }) could
+  // return successfully without removing the staging directory here.
+  const dir = mkdtempSync(join(tmpdir(), 'DSH 清理-'))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }))
+  const env = { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir }
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'npm_execpath') delete env[key]
+  const result = spawnSync(process.execPath, ['scripts/pack-adapters.mjs', join(dir, 'out')], {
+    cwd: root, encoding: 'utf8', timeout: 15_000, env,
+  })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Run with pnpm/)
+  assert.deepEqual(readdirSync(dir).filter(name => name.startsWith('npm-safe-pack-')), [])
+})
 
 function headerFor(name, type = '0', size = 0) {
   const block = Buffer.from(tar.subarray(0, 512))
@@ -67,7 +83,7 @@ test('an explicit trial has its own identity, excludes CLI files and rejects pro
   assert.ok(start >= 0)
   manifest[start + 1] = 'z'.charCodeAt(0)
   const dir = mkdtempSync(join(tmpdir(), 'dsh-trial-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }))
   const path = join(dir, 'changed.tgz')
   writeFileSync(path, gzipSync(copy))
   await assert.rejects(trialCore(path), /same production dependencies/)
@@ -75,7 +91,7 @@ test('an explicit trial has its own identity, excludes CLI files and rejects pro
 
 test('verification is read-only even for a different archive of the same release', t => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-pin-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }))
   const tracked = ['vendor/core-release.json', archivePath, 'packages/core/package.json',
     'pnpm-workspace.yaml', 'pnpm-lock.yaml']
   for (const file of [...tracked, 'scripts/core-archive.mjs', 'scripts/use-core-tarball.mjs']) {

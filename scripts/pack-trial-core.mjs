@@ -2,7 +2,8 @@
 // writing its dist directory or running npm lifecycle hooks.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -58,5 +59,5 @@ try {
   console.log(trial.source.integrity)
   console.log(file)
 } finally {
-  rmSync(scratch, { recursive: true, force: true, maxRetries: 3 })
+  await rm(scratch, { recursive: true, force: true, maxRetries: 3 })
 }

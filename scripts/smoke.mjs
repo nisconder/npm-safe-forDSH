@@ -1,5 +1,6 @@
 // Optional live metadata query. Run `node scripts/smoke.mjs is-number 7.0.0`.
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NpmSafeEngine, summarizeCheck } from '@npm-safe/core-dsh'
@@ -17,8 +18,11 @@ export async function withSmokeEngine(run) {
     })
     await run(engine, scratch)
   } finally {
-    engine?.close()
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 3 })
+    try {
+      engine?.close()
+    } finally {
+      await rm(scratch, { recursive: true, force: true, maxRetries: 3 })
+    }
   }
 }
 

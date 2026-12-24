@@ -8,6 +8,8 @@
   0.4.0-alpha.1. Add a repeatable [acceptance suite](docs/DSH-ACCEPTANCE.md)
   covering the SDK, plugin manager, CLI, Web, headless, ACP and programmatic tools.
   Compare both clean installs and round-trip upgrades with cached metadata.
+- Clean up temporary profiles and staging files on Windows when the temporary
+  directory contains non-ASCII characters, including on Node 24.9.0.
 - Preserve file, startup, coverage, integrity and advisory evidence in DSH.
   Add local-first deep checks with a zero-call scanner review budget.
 - Use the agent's selected local project for CI. Report independent blocking

@@ -9,7 +9,8 @@ import { readCoreArchive, readEntries } from './core-archive.mjs'
 import { verifyCandidate, cachePaths } from './host/installed-candidate.mjs'
 import { trialCore } from './trial-core.mjs'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -190,5 +191,5 @@ try {
     cwd: scratch, stdio: 'inherit', env, timeout: cli ? 360_000 : 90_000,
   })
 } finally {
-  rmSync(scratch, { recursive: true, force: true, maxRetries: 3 })
+  await rm(scratch, { recursive: true, force: true, maxRetries: 3 })
 }

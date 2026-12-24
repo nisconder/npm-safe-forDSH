@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
@@ -123,6 +124,6 @@ if (import.meta.main) {
     writeFileSync(join(target, 'SHA512SUMS'), sums.join('\n') + '\n')
     if (trial) writeFileSync(join(target, 'trial-core.json'), JSON.stringify(trial.source, null, 2) + '\n')
   } finally {
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 3 })
+    await rm(scratch, { recursive: true, force: true, maxRetries: 3 })
   }
 }
