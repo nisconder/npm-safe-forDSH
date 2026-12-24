@@ -106,6 +106,19 @@ test('the real CLI selects the packed layer, dispatches through the booted profi
     assert.match(output, /LIVE_PACKAGE is-number@7\.0\.0 complete verified/)
     console.log(output.split('\n').find(line => line.includes('LIVE_PACKAGE')))
   }
+  if (process.env.TEST_PTC) {
+    const bindings = insert.filter(row => row.id !== 'e2e-tool-registry-native')
+    const extra = [
+      ['subprocess-local'], ['sandbox-local'], ['sandbox-policy', { mode: 'read-only' }],
+      ['ptc-runtime-node', { disableNodeApi: true, timeoutMs: 7500 }], ['tool-registry-ptc'],
+    ]
+    for (const [service, config] of extra) {
+      bindings.push({ id: 'e2e-' + service, name: '@deepseek-ai/dsh-' + service, config })
+    }
+    writeFileSync(join(dir, 'cordis.patch.yml'), JSON.stringify([{ insert: bindings }]))
+    assert.match(dsh('--profile', profile, 'ptc'), /DSH_PROGRAM_SCAN_PASSED/)
+    console.log('DSH run_code returned structured scan evidence and enforced nested approval')
+  }
   writeFileSync(join(dir, 'cordis.patch.yml'), '[]\n')
   dsh('plugin', '--profile', profile, 'remove', name)
   assert.doesNotMatch(dsh('--profile', profile, '--dump-config'), /@npm-safe\/dsh-tool-npm-safe/)

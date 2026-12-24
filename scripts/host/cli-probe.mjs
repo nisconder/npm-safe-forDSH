@@ -6,7 +6,7 @@ import { createRegistry } from './registry-fixture.mjs'
 import { exerciseAgentTurn } from './agent-turn.mjs'
 
 export const name = 'npm-safe-cli-test'
-export const inject = ['tools', 'jobs', 'llm', 'agentLoop', 'workingDirectory', 'appReady', 'appExit']
+export const inject = ['tools', 'jobs', 'llm', 'agentLoop', 'workingDirectory', 'appReady', 'appExit', 'cmdlineArgs']
 export function apply(ctx) {
   ctx.appReady.onReady(() => {
     run(ctx).then(() => ctx.appExit(0), error => {
@@ -21,9 +21,10 @@ async function run(ctx) {
   const fetch = globalThis.fetch
   globalThis.fetch = registry.fetch
   const project = join(process.cwd(), 'cli-project')
-  mkdirSync(project)
+  mkdirSync(project, { recursive: true })
   writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { 'fixture-worker': '1.0.0' } }))
-  assert.equal(ctx.tools.getAll().length, 14)
+  const program = ctx.cmdlineArgs.get().includes('ptc')
+  if (!program) assert.equal(ctx.tools.getAll().length, 14)
   ctx.jobs.attachController('cli-test')
   const agent = await ctx.agentLoop.create('profile-test', {}, { cwd: project })
   let count = 0
@@ -38,6 +39,24 @@ async function run(ctx) {
   ctx.on('approval/request', async () => answer)
   agent.session.append('turn/start', { turn: 1 })
   try {
+    if (program) {
+      const nested = await call('run_code', { description: 'Verify local scan and approval handling', code: [
+        'const r = await tools.check_package({name: "fixture-worker", version: "1.0.0", localFirst: true})',
+        'inspect({release: r.version, risk: r.level, proof: r.findings.map(f => f.ruleId)})',
+        'try { await tools.settings_set({key: "test.ptc", value: "blocked"}) } catch (error) { inspect(error.message) }',
+        'inspect(await tools.settings_get({key: "test.ptc"}))',
+      ].join('\n') })
+      assert.equal(nested.isError, false, nested.error?.message)
+      const content = JSON.stringify(nested.content)
+      assert.match(content, /1\.0\.0/)
+      assert.match(content, /suspicious/)
+      assert.match(content, /content-install-background-worker/)
+      assert.match(content, /rejected/i)
+      assert.match(content, /test\.ptc=\(unset\)/)
+      assert.deepEqual(registry.unexpected, [])
+      console.log('DSH_PROGRAM_SCAN_PASSED')
+      return
+    }
     if (process.env.TEST_LIVE_REGISTRY) {
       const paths = new Set(['/is-number', '/is-number/-/is-number-7.0.0.tgz'])
       globalThis.fetch = async (url, init) => {

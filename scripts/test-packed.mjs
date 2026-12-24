@@ -63,6 +63,7 @@ try {
     LOCALAPPDATA: join(scratch, 'Local'), APPDATA: join(scratch, 'Roaming'),
   }
   if (cli && process.argv.includes('--live-registry')) env.TEST_LIVE_REGISTRY = '1'
+  if (cli && process.argv.includes('--ptc')) env.TEST_PTC = '1'
   if (cli && process.argv.includes('--candidate-cache')) {
     const cacheDir = process.argv[process.argv.indexOf('--candidate-cache') + 1]
     assert.ok(cacheDir, 'Provide a prepared, dedicated offline pnpm cache')
