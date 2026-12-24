@@ -239,8 +239,13 @@ function formatCiReport(report: CiReport): string {
 export function apply(ctx: Context) {
   // 引擎实例在插件挂载时创建，卸载时关闭（释放 SQLite 连接与调度定时器）。
   const engine = new NpmSafeEngine()
+  // Jobs outlive the initiating tool call. The plugin owns the engine and must
+  // drain its own jobs before closing SQLite, even if the jobs service stays up.
+  const refreshes = new Map<AbortController, Promise<JobOutcome>>()
   ctx.effect(() => () => {
-    engine.close()
+    if (!refreshes.size) return engine.close()
+    for (const controller of refreshes.keys()) controller.abort()
+    return Promise.allSettled(refreshes.values()).then(() => engine.close())
   })
 
   // Approval gate: mutating tools require explicit user confirmation before
@@ -453,7 +458,7 @@ export function apply(ctx: Context) {
   // 4. 监视列表：watch_add / watch_remove / watch_list。
   ctx.tools.register(defineTool({
     name: 'watch_add',
-    description: 'Add a package to the watchlist.',
+    description: 'Check that a package exists and add it to the watchlist.',
     parameters: {
       name: { type: 'string', required: true, description: 'npm package name' },
     },
@@ -461,7 +466,12 @@ export function apply(ctx: Context) {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
-    async execute(args) {
+    async execute(args, exec) {
+      // The watchlist references a cached package. Match the CLI's first-use
+      // behavior, including a clear failure for a missing package.
+      const checked = await engine.checkPackage(args.name, { signal: exec.signal })
+      exec.signal.throwIfAborted()
+      if (!checked.exists) throw new Error(`Package not found: ${clip(args.name, MAX_NAME)}`)
       await engine.addToWatchlist(args.name)
       return `Watched ${clip(args.name, MAX_NAME)}`
     },
@@ -672,19 +682,31 @@ export function apply(ctx: Context) {
       }],
     },
     async execute(_args, exec) {
+      exec.signal?.throwIfAborted()
       const jobId = ctx.jobs.start({
         kind: 'npm-safe',
         label: 'Refresh all watched packages',
         ...(exec.agent ? { owner: exec.agent.id } : {}),
+        toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
         run: () => {
           const controller = new AbortController()
+          const { signal } = controller
           const done = (async (): Promise<JobOutcome> => {
             try {
-              const ok = await engine.refreshAll({ signal: controller.signal })
+              // The shared refreshAll polls stale cache entries, which can
+              // include unwatched packages and omit recently watched ones.
+              const names = await engine.getWatchlist()
+              signal.throwIfAborted()
+              let failed = 0
+              for (const name of names) {
+                if (!await engine.refreshPackage(name, { signal })) failed++
+                signal.throwIfAborted()
+              }
+              if (failed) return { status: 'failed', detail: `${failed} of ${names.length} refreshes failed` }
               return {
                 status: 'completed',
-                detail: ok ? 'All packages refreshed' : 'Some packages failed',
-                result: ok ? 'Refresh completed' : 'Refresh finished with failures',
+                detail: `Refreshed ${names.length} watched packages`,
+                result: `Refreshed ${names.length} watched packages`,
               }
             } catch (error) {
               if (controller.signal.aborted) {
@@ -692,10 +714,11 @@ export function apply(ctx: Context) {
               }
               return {
                 status: 'failed',
-                detail: error instanceof Error ? error.message : String(error),
+                detail: clip(error instanceof Error ? error.message : String(error), MAX_ERROR),
               }
             }
-          })()
+          })().finally(() => refreshes.delete(controller))
+          refreshes.set(controller, done)
           return {
             cancel: (reason?: string) => controller.abort(reason),
             done,

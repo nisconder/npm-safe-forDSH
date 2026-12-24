@@ -1,0 +1,230 @@
+// Copied beside the two unpacked tarballs by scripts/test-packed.mjs.
+import assert from 'node:assert/strict'
+import { readFileSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import Jobs from '@deepseek-ai/dsh-jobs-local'
+import Approval from '@deepseek-ai/dsh-user-approval'
+import { createIndex, createRegistry } from './registry-fixture.mjs'
+
+assert.equal(realpathSync(homedir()), realpathSync(import.meta.dirname), 'Run with pnpm run test:host')
+const registry = createRegistry()
+globalThis.fetch = registry.fetch
+createIndex()
+const manifestUrl = new URL(import.meta.resolve('@npm-safe/dsh-tool-npm-safe/package.json'))
+const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'))
+const patch = readFileSync(new URL(manifest.dsh.bundle.patch, manifestUrl), 'utf8')
+const specifier = patch.match(/^\s*name:\s*['"]?([@\w./-]+)['"]?\s*$/m)?.[1]
+assert.equal(specifier, manifest.name)
+const plugin = await import(specifier)
+const ctx = new Context()
+const project = join(process.cwd(), 'agent-project')
+const approvals = []
+let answer = 'rejected'
+let agent, fiber, callId = 0
+
+async function invoke(name, args = {}, signal = AbortSignal.timeout(15_000)) {
+  const id = 'call-' + ++callId
+  const batch = await ctx.tools.execute({
+    calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }],
+    agent, signal,
+  })
+  assert.equal(batch.results.length, 1)
+  assert.equal(batch.results[0].callId, id)
+  return batch.results[0].result
+}
+async function success(name, args) {
+  const result = await invoke(name, args)
+  assert.equal(result.isError, false, name + ': ' + result.error?.message)
+  assert.ok(result.content[0].text.length)
+  return result.value
+}
+const definitions = () => ctx.tools.getAll?.() ?? ctx.tools.definitions()
+
+before(async () => {
+  mkdirSync(project)
+  writeFileSync(join(project, 'package.json'), JSON.stringify({
+    name: 'agent-project', dependencies: { 'fixture-worker': '^2.0.0' },
+  }))
+  writeFileSync(join(project, 'package-lock.json'), JSON.stringify({
+    lockfileVersion: 3, packages: {
+      '': { dependencies: { 'fixture-worker': '1.0.0' }, devDependencies: { 'fixture-corrupt': '1.0.0' } },
+      'node_modules/fixture-worker': { version: '1.0.0', dependencies: { '@example/fixture': '3.0.0' } },
+      'node_modules/@example/fixture': { version: '3.0.0' },
+      'node_modules/fixture-corrupt': { version: '1.0.0', dev: true },
+    },
+  }))
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  await ctx.plugin(Jobs, {})
+  fiber = await ctx.plugin(plugin)
+})
+
+after(async () => {
+  try {
+    agent?.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  } finally {
+    await ctx.fiber.dispose()
+  }
+  assert.deepEqual(registry.unexpected, [])
+})
+
+test('the packed Cordis patch registers all tools and fails closed without optional host services', async () => {
+  assert.equal(definitions().length, 14)
+  assert.equal((await invoke('watch_add', { name: 'fixture-paper' })).error.info.code, 'APPROVAL_UNAVAILABLE')
+  assert.equal((await invoke('refresh_all')).error.info.code, 'JOB_CONTROLLER_UNAVAILABLE')
+  assert.deepEqual(registry.requests, [])
+  assert.equal(await success('watch_list'), '(empty)')
+})
+
+test('the production AgentLoop supplies a working directory and audited approval service', async () => {
+  ctx.jobs.attachController('host-test')
+  await ctx.plugin(Approval, {})
+  ctx.on('approval/request', async req => {
+    approvals.push({ name: req.toolName, reason: req.reason })
+    return answer
+  })
+  const harness = await mountAgentLoopTestHarness(ctx)
+  agent = await harness.create('paper-session', {}, { cwd: project })
+  agent.session.append('turn/start', { turn: 1 })
+  assert.equal(await ctx.workingDirectory.ensure(agent), project)
+  for (const [name, args] of [
+    ['settings_set', { key: 'locale', value: 'secret-test-value' }],
+    ['watch_add', { name: 'fixture-paper' }], ['watch_remove', { name: 'fixture-paper' }],
+    ['rule_enable', { ruleId: 'install-script' }], ['rule_disable', { ruleId: 'install-script' }],
+    ['rule_set_severity', { ruleId: 'install-script', severity: 'low' }],
+  ]) {
+    const denied = await invoke(name, args)
+    assert.equal(denied.error?.info?.code, 'APPROVAL_REJECTED', name)
+    assert.equal(approvals.at(-1).name, name)
+    assert.doesNotMatch(approvals.at(-1).reason, /secret-test-value/)
+  }
+  assert.equal(await success('settings_get', { key: 'locale' }), 'locale=(unset)')
+  assert.deepEqual(registry.requests, [])
+  answer = 'allowed-once'
+})
+
+test('a new watch target is checked first, then actually refreshed even while fresh', async () => {
+  const name = 'fixture-paper'
+  assert.equal(await success('watch_add', { name }), 'Watched ' + name)
+  assert.equal(await success('watch_list'), name)
+  assert.ok(registry.requests.includes(name))
+  const start = registry.requests.length
+  const { jobId } = await success('refresh_all')
+  const job = await ctx.jobs.wait(jobId, 5000, agent.id)
+  assert.equal(job.owner, agent.id)
+  assert.equal(job.status, 'completed')
+  assert.throws(() => ctx.jobs.get(jobId, 'different-session'))
+  assert.deepEqual(registry.requests.slice(start), [name])
+  await success('watch_remove', { name })
+  assert.equal(await success('watch_list'), '(empty)')
+})
+
+// Block at a known request boundary. Timers can cancel the test but never decide its outcome.
+function pauseFetch(name) {
+  const started = Promise.withResolvers()
+  registry.faults.set(name, signal => new Promise((_, reject) => {
+    signal.throwIfAborted()
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    started.resolve(signal)
+  }))
+  return started.promise
+}
+
+test('cancelling a foreground call reaches the real scanner and keeps DSH usable', { timeout: 5000 }, async () => {
+  const name = 'fixture-paper'
+  const controller = new AbortController()
+  const started = pauseFetch(name)
+  try {
+    const check = invoke('check_package', { name, forceRefresh: true }, controller.signal)
+    const request = await started
+    controller.abort()
+    const result = await check
+    assert.equal(result.isError, true)
+    assert.match(result.error.info.code, /^ABORTED/)
+    assert.equal(request.aborted, true)
+  } finally {
+    controller.abort()
+    registry.faults.delete(name)
+  }
+  assert.equal((await success('check_package', { name })).version, '2.0.0')
+})
+
+test('the job survives dispatch, then its owner can cancel the registry request', { timeout: 5000 }, async () => {
+  const name = 'fixture-paper'
+  await success('watch_add', { name })
+  const started = pauseFetch(name)
+  const call = new AbortController()
+  try {
+    const { value: { jobId } } = await invoke('refresh_all', {}, call.signal)
+    call.abort()
+    const request = await started
+    assert.equal(request.aborted, false)
+    assert.throws(() => ctx.jobs.kill(jobId, 'different-session'))
+    ctx.jobs.kill(jobId, agent.id)
+    assert.equal((await ctx.jobs.wait(jobId, 3000, agent.id)).status, 'killed')
+    assert.equal(request.aborted, true)
+  } finally {
+    registry.faults.delete(name)
+    await success('watch_remove', { name })
+  }
+})
+
+test('deep selection, schema validation, integrity, evidence and rendering survive packing', async () => {
+  const name = 'fixture-worker'
+  const latest = await success('check_package', { name })
+  assert.equal(latest.version, '2.0.0')
+  assert.equal(latest.deepScanStatus, undefined)
+  const deep = await invoke('check_package', { name, version: '1.0.0', deep: true })
+  assert.equal(deep.isError, false, deep.error?.message)
+  assert.equal(deep.value.version, '1.0.0')
+  assert.equal(deep.value.deepScanStatus, 'complete')
+  assert.equal(deep.value.integrityVerified, true)
+  assert.equal(deep.value.level, 'suspicious')
+  assert.ok(deep.value.findings.some(f => f.ruleId === 'content-install-background-worker'))
+  assert.match(deep.content[0].text, /setup\.cjs/)
+  assert.equal((await invoke('check_package', { name, deep: 'yes' })).isError, true)
+  assert.equal((await success('check_package', { name: 'fixture-corrupt', deep: true })).integrityVerified, false)
+})
+
+test('search and batch use DSH JSON dispatch and preserve the order of scoped inputs', async () => {
+  assert.match(await success('search_packages', { query: 'paper', limit: 2 }), /fixture-paper@2\.0\.0/)
+  assert.ok(registry.requests.includes('search:2'))
+  const rows = await success('check_packages', { names: ['@example/fixture', 'fixture-paper'], concurrency: 2, deep: true })
+  assert.ok(rows.startsWith('@example/fixture:'))
+  assert.match(rows, /fixture-paper:/)
+  assert.equal((await invoke('check_packages', { names: [] })).isError, true)
+})
+
+test('CI reads the Agent directory, selects production transitives and blocks incomplete deep scans', async () => {
+  const basic = await success('ci_scan')
+  assert.ok(basic.includes(project))
+  assert.match(basic, /dependencies: 1\b/)
+  assert.match(basic, /failed: false/)
+  const production = await success('ci_scan', { lockfile: true, prod: true, deep: true, failLevel: 'suspicious' })
+  assert.match(production, /dependencies: 2\b/)
+  assert.match(production, /failed: true/)
+  assert.match(production, /fixture-worker@1\.0\.0/)
+  assert.doesNotMatch(production, /fixture-corrupt/)
+  const all = await success('ci_scan', { lockfile: true, deep: true, failLevel: 'unknown' })
+  assert.match(all, /dependencies: 3\b/)
+  assert.match(all, /failed: true/)
+  assert.match(all, /fixture-corrupt@1\.0\.0/)
+})
+
+test('approved configuration updates persist across plugin unload and reload', async () => {
+  const ruleId = 'install-script'
+  await success('settings_set', { key: 'locale', value: 'zh' })
+  await success('rule_disable', { ruleId })
+  await success('rule_set_severity', { ruleId, severity: 'medium' })
+  assert.match(await success('rules_list'), /^install-script \[disabled\] medium:/m)
+  await fiber.dispose()
+  assert.equal(definitions().length, 0)
+  fiber = await ctx.plugin(plugin)
+  assert.equal(await success('settings_get', { key: 'locale' }), 'locale=zh')
+  assert.match(await success('rules_list'), /^install-script \[disabled\] medium:/m)
+  await success('rule_enable', { ruleId })
+  assert.match(await success('rules_list'), /^install-script \[enabled\] medium:/m)
+})

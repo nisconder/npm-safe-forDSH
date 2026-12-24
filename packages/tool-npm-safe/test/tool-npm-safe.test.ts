@@ -92,7 +92,7 @@ const mock = vi.hoisted(() => {
       summary: { safe: 0, suspicious: 0, dangerous: 0, unknown: 0, errors: 0 },
       packages: [],
     }))
-    refreshAll = vi.fn(async () => true)
+    refreshPackage = vi.fn(async () => true)
     close = vi.fn()
 
     constructor() {
@@ -311,11 +311,11 @@ describe('tool-npm-safe plugin', () => {
     expect(typeof hooks.cancel).toBe('function')
     const outcome = await hooks.done
     expect(outcome.status).toBe('completed')
-    expect(engine.refreshAll).toHaveBeenCalled()
+    expect(engine.refreshPackage).toHaveBeenCalledWith('lodash', { signal: expect.any(AbortSignal) })
   })
 
   it('refresh_all propagates background job cancellation to the shared engine signal', async () => {
-    engine.refreshAll.mockImplementation(({ signal }: { signal: AbortSignal }) =>
+    engine.refreshPackage.mockImplementation((_name: string, { signal }: { signal: AbortSignal }) =>
       new Promise((_resolve, reject) => signal.addEventListener('abort', () => {
         reject(new DOMException('Cancelled', 'AbortError'))
       }, { once: true })),
@@ -323,9 +323,40 @@ describe('tool-npm-safe plugin', () => {
     const tool = capturedTools.find((t) => t.name === 'refresh_all')
     await tool.execute({}, { agent: { id: 'agent' } })
     const hooks = capturedJobSpecs[0].run()
+    await vi.waitFor(() => expect(engine.refreshPackage).toHaveBeenCalledOnce())
     hooks.cancel('user cancelled')
     expect(await hooks.done).toEqual({ status: 'killed', detail: 'Cancelled' })
-    expect(engine.refreshAll.mock.calls[0][0].signal.aborted).toBe(true)
+    expect(engine.refreshPackage.mock.calls[0][1].signal.aborted).toBe(true)
+  })
+
+  it('refreshes exactly the watchlist and surfaces partial refresh failure', async () => {
+    engine.getWatchlist.mockResolvedValueOnce(['first', 'second', 'third'])
+    engine.refreshPackage.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const tool = capturedTools.find((t) => t.name === 'refresh_all')
+    await tool.execute({}, { callId: 'inner', rootCallId: 'outer', agent: { id: 'session' } })
+    const spec = capturedJobSpecs[0]
+    expect(spec.toolCall).toEqual({ callId: 'inner', rootCallId: 'outer' })
+    const hooks = spec.run()
+    expect(await hooks.done).toEqual({ status: 'failed', detail: '1 of 3 refreshes failed' })
+    expect(engine.refreshPackage.mock.calls.map(([name]: string[]) => name)).toEqual(['first', 'second', 'third'])
+  })
+
+  it('drains in-flight jobs on unload before closing SQLite', async () => {
+    let settle!: () => void
+    engine.refreshPackage.mockImplementation(() => new Promise<boolean>(resolve => {
+      settle = () => resolve(true)
+    }))
+    const tool = capturedTools.find((t) => t.name === 'refresh_all')
+    await tool.execute({}, { agent: { id: 'session' } })
+    const hooks = capturedJobSpecs[0].run()
+    await vi.waitFor(() => expect(engine.refreshPackage).toHaveBeenCalledOnce())
+    const draining = Promise.all(capturedCleanups.map(cleanup => cleanup()))
+    expect(engine.refreshPackage.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(engine.close).not.toHaveBeenCalled()
+    settle()
+    expect((await hooks.done).status).toBe('killed')
+    await draining
+    expect(engine.close).toHaveBeenCalledOnce()
   })
 
   it('closes the shared engine when Cordis unloads the plugin', () => {
@@ -779,9 +810,23 @@ describe('tool-npm-safe plugin', () => {
 
     it('watch_add clips the echoed package name', async () => {
       const tool = capturedTools.find((t) => t.name === 'watch_add')
-      const result = await tool.execute({ name: 'n'.repeat(500) })
+      const result = await tool.execute({ name: 'n'.repeat(500) }, { signal: new AbortController().signal })
       expect(result.length).toBeLessThanOrEqual(230)
       expect(result).not.toContain('n'.repeat(300))
+    })
+
+    it('does not add an unavailable package or persist after cancellation', async () => {
+      const tool = capturedTools.find((t) => t.name === 'watch_add')
+      const controller = new AbortController()
+      const args = { name: 'absent' }
+      engine.checkPackage.mockResolvedValueOnce({ exists: false })
+      await expect(tool.execute(args, controller)).rejects.toThrow('Package not found')
+      engine.checkPackage.mockImplementationOnce(async () => {
+        controller.abort()
+        return { exists: true }
+      })
+      await expect(tool.execute(args, controller)).rejects.toMatchObject({ name: 'AbortError' })
+      expect(engine.addToWatchlist).not.toHaveBeenCalled()
     })
   })
 })
