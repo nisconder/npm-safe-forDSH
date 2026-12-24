@@ -2,7 +2,13 @@
 
 [Install](../README.md#install) · [中文安装说明](../README_zh.md) · [Core pin](../vendor/README.md)
 
+See the [2.1.0 candidate report](acceptance/2026-12-24/README.md) for the
+host matrix results, Web screenshots and a per-turn record of the separate
+browser checks.
+
 ## 中文速查
+
+[2026 年 12 月 24 日实测](acceptance/2026-12-24/README.md)包含三轮宿主测试、独立的 Web 界面验收和逐轮记录。
 
 - 默认执行 `pnpm run gauntlet --rounds 2`。它使用仓库锁定的宿主和本机 SQLite 绑定，离线构建、校验、运行测试并比较重复打包的字节。
 - `--candidate-cache DIR` 在每个临时宿主中实际安装候选包。`--trial-core FILE` 再对照一份受信任的开发核心。两者都需要准备好的离线缓存。

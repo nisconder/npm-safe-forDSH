@@ -8,6 +8,8 @@
   0.4.0-alpha.1. Add a repeatable [acceptance suite](docs/DSH-ACCEPTANCE.md)
   covering the SDK, plugin manager, CLI, Web, headless, ACP and programmatic tools.
   Compare both clean installs and round-trip upgrades with cached metadata.
+- Record the [Web acceptance results](docs/acceptance/2026-12-24/README.md)
+  for workspace selection, approval prompts and tool availability after restart.
 - Clean up temporary profiles and staging files on Windows when the temporary
   directory contains non-ASCII characters, including on Node 24.9.0.
 - Preserve file, startup, coverage, integrity and advisory evidence in DSH.

@@ -138,6 +138,7 @@ DSH 的 `localFirst: true` 会打开深扫和本地公告查询，并把扫描�
 | 主题 | 链接 |
 |---|---|
 | 测试矩阵、CLI、隔离安装和开发核心对照 | [验收指南](docs/DSH-ACCEPTANCE.md) |
+| 2.1.0 候选版实测、Web 截图与逐轮记录 | [2026 年 12 月 24 日验收报告](docs/acceptance/2026-12-24/README.md) |
 | 插件包与示例 | [packages/tool-npm-safe/README.md](packages/tool-npm-safe/README.md) |
 | 引擎 API | [packages/core/API.md](packages/core/API.md) |
 | 架构 | [packages/core/ARCHITECTURE.md](packages/core/ARCHITECTURE.md) |

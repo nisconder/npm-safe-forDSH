@@ -139,6 +139,7 @@ JavaScript in `rules/` runs as trusted code. Keep the state directory outside pr
 | Topic | Link |
 |---|---|
 | CLI, isolation and cross-version tests | [DSH acceptance](docs/DSH-ACCEPTANCE.md) |
+| 2.1.0 candidate results and Web screenshots | [24 December 2026 verification](docs/acceptance/2026-12-24/README.md) |
 | Plugin package and examples | [packages/tool-npm-safe/README.md](packages/tool-npm-safe/README.md) |
 | Engine API | [packages/core/API.md](packages/core/API.md) |
 | Architecture | [packages/core/ARCHITECTURE.md](packages/core/ARCHITECTURE.md) |
