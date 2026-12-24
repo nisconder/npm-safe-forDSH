@@ -42,19 +42,17 @@ export async function trialCore(path) {
   }
 }
 
-export function stageTrial(staging, trial, manifest, facade) {
-  const { name, version } = trial.pkg
-  const modules = join(staging, 'node_modules')
+export function stageTrial(preview, trial, manifest, facade) {
   for (const [path, bytes] of trial.files) {
-    const file = join(modules, name, path)
+    const file = join(preview, 'scanner', path)
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, bytes)
+    writeFileSync(file, bytes, { flag: 'wx' })
   }
-  // Declare platform dependencies only at the root. A bundled dependency list
-  // would let the packer pull unrelated modules out of parent node_modules.
+  // Only the outer package resolves production dependencies through pnpm.
   manifest.npmSafeTrial = trial.source
-  manifest.dependencies = { ...manifest.dependencies, ...trial.dependencies, [name]: version }
-  manifest.bundledDependencies.push(name)
-  const localFacade = { ...facade, private: true, dependencies: { ...facade.dependencies, [name]: version } }
-  writeFileSync(join(modules, facade.name, 'package.json'), JSON.stringify(localFacade, null, 2) + '\n')
+  manifest.dependencies = trial.dependencies
+  facade.dependencies = { [trial.pkg.name]: trial.pkg.version }
+  facade.imports = {
+    '#npm-safe/scanner': { types: './scanner/dist/index.d.ts', default: './scanner/dist/index.js' },
+  }
 }

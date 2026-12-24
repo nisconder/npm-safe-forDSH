@@ -1,4 +1,4 @@
-import type { ScanFinding } from '@npm-safe/core-dsh'
+import type { ScanFinding } from '#npm-safe/facade'
 
 // Registry errors and settings can include credentials in either userinfo or a signed URL.
 const AUTH_QUERY = /[?&#](?:_?auth(?:orization|[-_.]?token)?|(?:access[-_.]?|refresh[-_.]?|id[-_.]?)?token|api[-_.]?key|key|secret|password|sig(?:nature)?|x-(?:amz|goog)-(?:signature|credential|security-token))=/i

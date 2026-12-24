@@ -94,8 +94,16 @@ if (upgrade) test('DSH replaces the plugin twice and preserves a profile across 
   assert.ok(cache)
   const profile = 'npm-safe-upgrade'
   const dir = join(home, 'profiles', profile)
+  const old = join(root, 'baseline')
+  const previous = read(join(old, 'expected-install.json'))
   initProfile(dir, [])
   appendFileSync(join(dir, 'pnpm-workspace.yaml'), '\noffline: true\nignoreScripts: true\n')
+  if (previous.published) {
+    // Only the old public plugin needs a separately installed facade.
+    appendFileSync(join(dir, 'pnpm-workspace.yaml'), [
+      'overrides:', '  "@npm-safe/core-dsh@' + previous.facade + '": "file:../../../baseline/facade.tgz"', '',
+    ].join('\n'))
+  }
   const config = () => dsh('--profile', profile, '--dump-config')
   const before = config()
   const stateDir = join(root, 'profile state', 'shared')
@@ -105,12 +113,12 @@ if (upgrade) test('DSH replaces the plugin twice and preserves a profile across 
   mkdirSync(folder)
   const patch = join(dir, 'cordis.patch.yml')
   const original = readFileSync(patch)
-  const old = join(root, 'baseline')
   const observed = []
   for (const [index, source] of [old, root, old].entries()) {
     const { version } = read(join(source, 'expected-install.json'))
     const file = 'npm-safe-dsh-tool-npm-safe-' + version + '.tgz'
     if (index < 2) copyFileSync(join(source, 'candidate.tgz'), join(folder, file))
+    assert.ok(readFileSync(join(folder, file)).equals(readFileSync(join(source, 'candidate.tgz'))))
     dsh('plugin', '--profile', profile, 'add', './candidate files/' + file, '--offline', '--ignore-scripts')
     verifyCandidate(dir, source, true)
     assert.deepEqual(read(join(dir, 'package.json')).dsh.profile.bundles, [name])
@@ -129,7 +137,8 @@ if (upgrade) test('DSH replaces the plugin twice and preserves a profile across 
     console.log('DSH_SWITCH ' + JSON.stringify({ ...evidence, version, control, setting: 'persisted', watch: 'fixture-paper' }))
     writeFileSync(patch, original)
   }
-  assert.equal(observed[0], observed[2])
+  if (previous.published) assert.deepEqual(observed, ['absent', 'filler-log 2', 'absent'])
+  else assert.equal(observed[0], observed[2])
   dsh('plugin', '--profile', profile, 'remove', name)
   assert.equal(config(), before)
   assert.ok(!existsSync(join(dir, 'node_modules', name, 'package.json')))

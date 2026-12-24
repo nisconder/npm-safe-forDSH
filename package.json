@@ -11,7 +11,7 @@
     "pack:local": "node scripts/pack-adapters.mjs",
     "pack:trial-core": "node scripts/pack-trial-core.mjs",
     "test": "pnpm -r run test",
-    "check:core": "node scripts/use-core-tarball.mjs --check && node --test scripts/core-archive.test.mjs",
+    "check:core": "node scripts/use-core-tarball.mjs --check && node --test scripts/core-archive.test.mjs scripts/installed-candidate.test.mjs",
     "test:host": "node scripts/test-packed.mjs",
     "test:profile": "node scripts/test-packed.mjs --profile",
     "test:upgrade": "node scripts/test-packed.mjs --upgrade --cli",

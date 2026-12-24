@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { NpmSafeEngine, SourceReviewBudget } from '@npm-safe/core-dsh'
-import type { SecurityLevel, Severity } from '@npm-safe/core-dsh'
+import { NpmSafeEngine, SourceReviewBudget } from '#npm-safe/facade'
+import type { SecurityLevel, Severity } from '#npm-safe/facade'
 import { clip, contextSchema, hasCredentialUrl, STARTUP_PHASES } from './finding-context.js'
 import {
   checkOutput, formatBatch, formatCiReport, formatEvidence, formatFinding,

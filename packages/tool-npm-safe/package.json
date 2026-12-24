@@ -6,6 +6,9 @@
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
+  "imports": {
+    "#npm-safe/facade": "@npm-safe/core-dsh"
+  },
   "exports": {
     ".": {
       "types": "./lib/types/index.d.ts",

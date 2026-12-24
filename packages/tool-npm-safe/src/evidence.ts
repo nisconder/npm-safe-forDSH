@@ -1,6 +1,6 @@
 import { clip, findingContext, formatContext, type FindingContext } from './finding-context.js'
-import { summarizeCheck } from '@npm-safe/core-dsh'
-import type { BatchPackageResult, CheckResult, CiReport, PackageResult, RuleDescriptor, ScanFinding } from '@npm-safe/core-dsh'
+import { summarizeCheck } from '#npm-safe/facade'
+import type { BatchPackageResult, CheckResult, CiReport, PackageResult, RuleDescriptor, ScanFinding } from '#npm-safe/facade'
 
 const MAX_FINDINGS = 10
 const MAX_BATCH_FINDINGS = 3

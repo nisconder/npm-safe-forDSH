@@ -6,6 +6,9 @@
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#npm-safe/scanner": "@npm-safe/core"
+  },
   "exports": {
     ".": {
       "import": "./dist/index.js",

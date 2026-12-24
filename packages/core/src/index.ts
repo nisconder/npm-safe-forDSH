@@ -8,14 +8,14 @@ import {
   SECURITY_LEVEL_RANK,
   readProjectDependencies,
   shouldFailCi,
-} from '@npm-safe/core'
-import type { CheckResult, ScanFinding, SourceReviewBudget, StartupAnalysis, StartupPhase } from '@npm-safe/core'
+} from '#npm-safe/scanner'
+import type { CheckResult, ScanFinding, SourceReviewBudget, StartupAnalysis, StartupPhase } from '#npm-safe/scanner'
 type SearchResult = Awaited<ReturnType<SharedNpmSafeEngine['searchPackages']>>[number]
 
-export * from '@npm-safe/core'
-export type { PackageCheckOptions as CheckPackageOptions } from '@npm-safe/core'
-export type { ProjectDependency as Dependency } from '@npm-safe/core'
-export { SECURITY_LEVEL_RANK as LEVEL_RANK } from '@npm-safe/core'
+export * from '#npm-safe/scanner'
+export type { PackageCheckOptions as CheckPackageOptions } from '#npm-safe/scanner'
+export type { ProjectDependency as Dependency } from '#npm-safe/scanner'
+export { SECURITY_LEVEL_RANK as LEVEL_RANK } from '#npm-safe/scanner'
 
 export function readDependencies(dir: string, includeDev: boolean) {
   return readProjectDependencies(dir, { prod: !includeDev })
