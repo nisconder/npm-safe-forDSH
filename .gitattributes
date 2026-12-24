@@ -1,0 +1,3 @@
+# Keep bytes in published packs stable across Git checkout settings.
+* text=auto eol=lf
+*.tgz binary
