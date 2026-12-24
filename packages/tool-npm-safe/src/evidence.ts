@@ -1,3 +1,4 @@
+import { clip, findingContext, formatContext, type FindingContext } from './finding-context.js'
 import { summarizeCheck } from '@npm-safe/core-dsh'
 import type { BatchPackageResult, CheckResult, CiReport, PackageResult, RuleDescriptor, ScanFinding } from '@npm-safe/core-dsh'
 
@@ -21,6 +22,7 @@ const SEVERITY_RANK: Record<string, number> = {
 }
 
 interface FindingLike {
+  readonly context?: FindingContext
   readonly ruleId: string
   readonly ruleName: string
   readonly severity: string
@@ -51,15 +53,6 @@ function rankedFindings<T extends FindingLike>(findings: readonly T[]): T[] {
   )
 }
 
-// Scan results echo package-controlled text (names, versions, descriptions,
-// registry URLs, archive paths, LLM output); every rendered field must be
-// bounded or a single package can exhaust the model's context window.
-export function clip(text: string, max: number): string {
-  // Each untrusted field stays on one line, including terminal escapes and direction controls.
-  const head = text.slice(0, max).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ' ')
-  return (text.length > max ? head.replace(/[\ud800-\udbff]$/, '') + '...' : head).toWellFormed()
-}
-
 export function formatFinding(finding: FindingLike): string {
   const filePath = finding.filePath ? clip(finding.filePath, MAX_PATH) : undefined
   const location = filePath
@@ -68,11 +61,13 @@ export function formatFinding(finding: FindingLike): string {
       ? ` (line ${finding.lineNumber})`
       : ''
   return `- [${finding.severity}/${finding.category}] ${clip(finding.ruleName, MAX_LABEL)}: ` +
-    `${clip(finding.message, MAX_MESSAGE)}${location}`
+    `${clip(finding.message, MAX_MESSAGE)}${location}${formatContext(finding.context)}`
 }
 
 function toOutputFinding(finding: ScanFinding) {
+  const context = findingContext(finding)
   return {
+    ...(context && { context }),
     ruleId: clip(finding.ruleId, MAX_LABEL),
     ruleName: clip(finding.ruleName, MAX_LABEL),
     severity: finding.severity as OutputSeverity,
@@ -175,7 +170,7 @@ export function formatBatch(results: readonly BatchPackageResult[]): string {
       (row.version ? ' v' + clip(row.version, 48) : '') + (row.exists === false ? ' unavailable' : '') +
       (row.deepScanStatus ? ' deep ' + row.deepScanStatus : '') +
       (row.advisoryStatus === 'matched' ? ' advisory matched' : '')
-    const lines = shown.map(finding => '  ' + formatFinding(finding))
+    const lines = shown.map(finding => '  ' + formatFinding(toOutputFinding(finding)))
     if (row.findingCount > shown.length) lines.push('  (+' + (row.findingCount - shown.length) + ' more)')
     return { header, details: formatEvidence({ ...row, exists: undefined }) + (lines.length ? '\n' + lines.join('\n') : '') }
   })
@@ -236,7 +231,7 @@ export function formatCiReport(report: CiReport): string {
           (pkg.error ? `; ${clip(pkg.error, MAX_ERROR)}` : ''),
       ]
       for (const finding of shown) {
-        packageLines.push(`  ${formatFinding(finding)}`)
+        packageLines.push(`  ${formatFinding(toOutputFinding(finding))}`)
       }
       if (findings.length > shown.length) {
         packageLines.push(`  (+${findings.length - shown.length} more)`)

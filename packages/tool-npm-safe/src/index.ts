@@ -2,8 +2,9 @@ import { mkdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { NpmSafeEngine, SourceReviewBudget } from '@npm-safe/core-dsh'
 import type { SecurityLevel, Severity } from '@npm-safe/core-dsh'
+import { clip, contextSchema } from './finding-context.js'
 import {
-  checkOutput, clip, formatBatch, formatCiReport, formatEvidence, formatFinding,
+  checkOutput, formatBatch, formatCiReport, formatEvidence, formatFinding,
   formatList, formatRules, formatSearch, MAX_ERROR, MAX_LABEL, MAX_NAME,
 } from './evidence.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -223,6 +224,7 @@ export function apply(ctx: Context, config: Config = {}) {
                   ],
                 },
                 message: { type: 'string', required: true },
+                context: contextSchema,
                 filePath: { type: 'string' },
                 lineNumber: { type: 'integer' },
                 codeSnippet: {

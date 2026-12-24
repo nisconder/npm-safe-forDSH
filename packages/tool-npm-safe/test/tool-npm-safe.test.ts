@@ -288,6 +288,69 @@ describe('tool-npm-safe plugin', () => {
     expect(text).toContain('deferred paths 4')
   })
 
+  it('keeps activation uncertainty and emits only bounded, recognized context in every tool format', async () => {
+    const base = await engine.checkPackage('a')
+    const row = base.security.staticScan.findings[0]
+    const findings = [
+      { ...row, privatePublication: { activation: 'unverified', access: 'public', raw: 'PRIVATE_FIXTURE' } },
+      { ...row, companionChannel: { activation: 'conditional', target: 'package/child\npath' } },
+      { ...row, dependencyPadding: { shape: 'constant-export', dependencies: 2 } },
+    ]
+    const result = { ...base, security: { ...base.security, staticScan: { findings } } }
+    engine.checkPackage.mockResolvedValueOnce(result)
+    engine.checkPackages.mockResolvedValueOnce([{ name: 'a', ok: true, result }])
+    engine.ciScan.mockResolvedValueOnce({
+      dir: '/ws', dependencyCount: 1, failLevel: 'dangerous', failed: true, summary: { dangerous: 1 },
+      packages: [{ name: 'a', version: '1.0.0', level: 'dangerous', score: 20, failed: true, findingCount: 3, findings }],
+    })
+    const single = capturedTools.find(t => t.name === 'check_package')
+    const exec = { signal: new AbortController().signal }
+    const value = await single.execute({ name: 'a' }, exec)
+    expect(validateJsonSchemaValue(single.output.schema, value)).toEqual([])
+    expect(value.findings.map((f: any) => f.context)).toEqual([
+      { activation: 'unverified' }, { activation: 'conditional', relatedFile: 'package/child path' },
+      { dependencyShape: 'constant-export', dependencyCount: 2 },
+    ])
+    for (const output of [
+      single.output.render({}, value)[0].text,
+      await capturedTools.find(t => t.name === 'check_packages').execute({ names: ['a'] }, exec),
+      await capturedTools.find(t => t.name === 'ci_scan').execute({}, exec),
+    ]) {
+      expect(output).toContain('activation unverified')
+      expect(output).toContain('activation conditional, related file package/child path')
+      expect(output).toContain('constant-export, 2 dependencies')
+      expect(output).not.toContain('PRIVATE_FIXTURE')
+    }
+  })
+
+  it('projects startup categories, bounded paths and reference labels without raw input values', async () => {
+    const base = await engine.checkPackage('a')
+    const row = base.security.staticScan.findings[0]
+    const flow = {
+      phase: 'module', moduleLoad: 'import', destination: 'unresolved', sink: { kind: 'http', url: 'PRIVATE_FIXTURE' },
+      inputs: [{ kind: 'hostname', value: 'PRIVATE_FIXTURE' }, { kind: 'hostname' }, { kind: 'directory' }],
+      responseStatus: { code: 200 }, startupPath: ['index.js', 'a'.repeat(500), 'b', 'c', 'd', 'end.js'],
+    }
+    const findings = [
+      { ...row, startupFlow: flow, publication: { activation: 'startup', nameSource: 'randomized' } },
+      { ...row, sourceReference: { advisory: 'MAL-2099-1234', release: 'fixture@1.0.0', exactFile: true } },
+    ]
+    engine.checkPackage.mockResolvedValueOnce({ ...base, security: { ...base.security, staticScan: { findings } } })
+    const tool = capturedTools.find(t => t.name === 'check_package')
+    const value = await tool.execute({ name: 'a' }, { signal: new AbortController().signal })
+    expect(validateJsonSchemaValue(tool.output.schema, value)).toEqual([])
+    const context = value.findings[0].context
+    expect(context).toMatchObject({
+      phase: 'module', moduleLoad: 'import', activation: 'startup', inputKinds: ['hostname', 'directory'],
+      destination: 'unresolved', sink: 'http', condition: 'HTTP 200', omittedSteps: 2,
+    })
+    expect(context.startupPath).toEqual(['index.js', 'a'.repeat(90) + '...', 'b', 'end.js'])
+    expect(JSON.stringify(value)).not.toContain('PRIVATE_FIXTURE')
+    const text = tool.output.render({}, value)[0].text
+    expect(text).toContain('(+2 steps) -> end.js')
+    expect(text).toContain('reference MAL-2099-1234 fixture@1.0.0 (exact file)')
+  })
+
   it('lists the shared install rules and preserves their findings in DSH structured output', async () => {
     const { CONTENT_SCAN_RULES } = await vi.importActual<typeof import('@npm-safe/core-dsh')>('@npm-safe/core-dsh')
     const ruleIds = ['content-install-background-worker', 'content-install-user-service']

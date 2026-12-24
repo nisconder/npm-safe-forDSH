@@ -62,7 +62,7 @@ export function packCandidate(scratch, { plugin, facade }) {
   const extracted = join(scratch, 'inspect-candidate')
   const bundled = unpack(archive, extracted)
   assert.deepEqual(bundled.bundledDependencies, [facade.name])
-  for (const path of [plugin.main, 'lib/evidence.js', plugin.dsh.bundle.patch,
+  for (const path of [plugin.main, 'lib/evidence.js', 'lib/finding-context.js', plugin.dsh.bundle.patch,
     join('node_modules', facade.name, facade.main)]) {
     assert.equal(sha512(join(extracted, path)), sha512(join(staging, path)), path)
   }

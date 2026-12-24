@@ -109,6 +109,8 @@ test('the real CLI selects the packed layer, dispatches through the booted profi
   writeFileSync(join(dir, 'cordis.patch.yml'), JSON.stringify([{ insert }]))
   const output = dsh('--profile', profile)
   assert.match(output, /DSH_NATIVE_SCAN_PASSED/)
+  assert.match(output, /DSH_STRUCTURAL_CONTROL (filler-log 2|absent)/)
+  console.log(output.split('\n').find(line => line.includes('DSH_STRUCTURAL_CONTROL')))
   if (process.env.TEST_LIVE_REGISTRY) {
     assert.match(output, /LIVE_PACKAGE is-number@7\.0\.0 complete verified/)
     console.log(output.split('\n').find(line => line.includes('LIVE_PACKAGE')))

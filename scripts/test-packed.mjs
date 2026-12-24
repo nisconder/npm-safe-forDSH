@@ -17,7 +17,7 @@ const path = { type: 'string' }
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    cli: path, profile: flag, 'verify-packs': path,
+    cli: path, profile: flag, 'verify-packs': path, 'dev-core': path,
     'candidate-cache': path, 'live-registry': flag, ptc: flag, headless: flag, sdk: flag,
   },
 })
@@ -28,6 +28,11 @@ for (const key of ['live-registry', 'candidate-cache', 'ptc', 'headless', 'sdk']
   if (args[key] !== undefined) assert.ok(cli && args[key], '--' + key + ' requires --cli <host-dir>')
 }
 const profile = cli || args.profile
+const dev = args['dev-core']
+if (dev !== undefined) {
+  assert.ok(dev && !args['candidate-cache'] && !args['verify-packs'],
+    'A development core is only for a separate linked test, never a release verification')
+}
 const hostDir = resolve(args.cli ?? positionals[0] ?? join(root, 'packages/tool-npm-safe'))
 const scratch = mkdtempSync(join(tmpdir(), 'npm-safe-dsh-'))
 // A profile has to resolve the actual installation, with no unpacked fallback above it.
@@ -35,10 +40,10 @@ const hostRoot = profile ? join(scratch, 'host') : scratch
 const modules = join(hostRoot, 'node_modules')
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'))
 
-function link(directory, name) {
+function link(directory, name, source = join(directory, 'node_modules', name)) {
   const target = join(modules, name)
   mkdirSync(dirname(target), { recursive: true })
-  symlinkSync(realpathSync(join(directory, 'node_modules', name)), target, 'junction')
+  symlinkSync(realpathSync(source), target, 'junction')
 }
 
 try {
@@ -52,8 +57,11 @@ try {
     }
     console.log('Verified identical bytes for ' + (profile ? 3 : 2) + ' staged archives')
   }
-  link(join(root, 'packages/core'), release.name)
-  assert.equal(readJson(join(modules, release.name, 'package.json')).version, release.version)
+  link(join(root, 'packages/core'), release.name, dev)
+  const scanner = readJson(join(modules, release.name, 'package.json'))
+  assert.equal(scanner.name, release.name)
+  if (dev) console.log('DEVELOPMENT CORE (linked only, not a release verification): ' + realpathSync(dev))
+  else assert.equal(scanner.version, release.version)
   const dependencies = {}
   const versions = new Set()
   const peers = [...Object.keys(plugin.peerDependencies), '@deepseek-ai/dsh-agent-loop-testkit',
@@ -66,7 +74,7 @@ try {
     if (name.startsWith('@deepseek-ai/dsh')) versions.add(dependencies[name])
   }
   assert.equal(versions.size, 1, 'DSH testkit and peers must belong to a single release')
-  console.log(`DSH ${[...versions][0]}, plugin ${plugin.version}, shared scanner ${release.version}`)
+  console.log(`DSH ${[...versions][0]}, plugin ${plugin.version}, shared scanner ${scanner.version}`)
   if (profile) {
     writeFileSync(join(hostRoot, 'package.json'), JSON.stringify({
       name: 'npm-safe-test-host', private: true, version: [...versions][0], dependencies,

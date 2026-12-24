@@ -82,6 +82,12 @@ async function run(ctx) {
     assert.equal(scanned.isError, false, scanned.error?.message)
     assert.equal(scanned.value.integrityVerified, true)
     assert.match(scanned.content[0].text, /setup\.cjs/)
+    const structural = (await call('rules_list')).value.includes('content-dependency-padding [enabled]')
+    const control = await call('check_package', { name: 'fixture-placeholder', localFirst: true })
+    assert.equal(control.isError, false, control.error?.message)
+    const details = control.value.findings.find(f => f.ruleId === 'content-dependency-padding')?.context
+    assert.deepEqual(details, structural ? { dependencyShape: 'filler-log', dependencyCount: 2 } : undefined)
+    console.log('DSH_STRUCTURAL_CONTROL ' + (structural ? 'filler-log 2' : 'absent'))
     const report = await call('ci_scan', { failLevel: 'suspicious', deep: true })
     assert.equal(report.isError, false, report.error?.message)
     assert.match(report.value, /failed: true/)

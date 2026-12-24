@@ -10,7 +10,9 @@ function archive(root, manifest, files) {
   mkdirSync(join(dir, 'package'))
   writeFileSync(join(dir, 'package/package.json'), JSON.stringify(manifest))
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, 'package', name), text)
-  return execFileSync('tar', ['-czf', '-', '-C', dir, 'package'])
+  // npm packs regular files. Do not synthesize an extra package/ directory member.
+  const entries = ['package.json', ...Object.keys(files)].map(name => 'package/' + name)
+  return execFileSync('tar', ['-czf', '-', '-C', dir, ...entries])
 }
 
 export function createIndex() {
@@ -56,6 +58,17 @@ export function createRegistry(root = process.cwd()) {
   publish('fixture-paper', '2.0.0')
   publish('@example/fixture', '3.0.0')
   publish('fixture-retired', '2.0.0')
+  // Inert version-skew control. Newer scanners describe the unused dependencies
+  // as structural evidence without claiming any runtime action.
+  const filler = 'Lorem ipsum dolor sit amet consectetur adipiscing elit sed eiusmod tempor incididunt labore ' +
+    'dolore magna aliqua enim minim veniam quis nostrud exercitation ullamco laboris nisi aliquip commodo consequat'
+  publish('fixture-placeholder', '1.0.0', {
+    manifest: {
+      repository: 'https://example.invalid/placeholder', scripts: { test: 'echo "Error: no test specified" && exit 1' },
+      dependencies: { 'fixture-paper': '1.0.0', 'fixture-worker': '2.0.0' },
+    },
+    files: { 'index.js': 'console.info(' + JSON.stringify(filler) + ')', 'README.md': 'npm publish\n' + filler },
+  })
   publish('fixture-gap', '1.0.0', { manifest: { scripts: { postinstall: 'node absent.cjs' } } })
   publish('fixture-corrupt', '1.0.0', { corrupt: true })
   publish('fixture-worker', '1.0.0', {

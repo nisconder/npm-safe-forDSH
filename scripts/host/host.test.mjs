@@ -263,6 +263,24 @@ test('deep selection, schema validation, integrity, evidence and rendering survi
   assert.equal((await success('check_package', { name: 'fixture-corrupt', deep: true })).integrityVerified, false)
 })
 
+test('structural findings are tied to the loaded scanner and survive the DSH schema', async () => {
+  const id = 'content-dependency-padding'
+  const enabled = (await success('rules_list')).includes(id + ' [enabled]')
+  const name = 'fixture-placeholder'
+  const result = await invoke('check_package', { name, localFirst: true })
+  assert.equal(result.isError, false, result.error?.message)
+  const finding = result.value.findings.find(row => row.ruleId === id)
+  if (enabled) {
+    assert.deepEqual(finding?.context, { dependencyShape: 'filler-log', dependencyCount: 2 })
+    assert.match(result.content[0].text, /filler-log, 2 dependencies/)
+    assert.equal(result.value.level, 'suspicious')
+  } else {
+    assert.equal(finding, undefined)
+    assert.equal(result.value.level, 'safe')
+  }
+  console.log('DSH structural evidence control:', enabled ? 'active' : 'absent in this scanner')
+})
+
 test('search and batch use DSH JSON dispatch and preserve the order of scoped inputs', async () => {
   assert.match(await success('search_packages', { query: 'paper', limit: 2 }), /fixture-paper@2\.0\.0/)
   assert.ok(registry.requests.includes('search:2'))
