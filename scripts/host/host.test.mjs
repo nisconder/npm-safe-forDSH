@@ -1,6 +1,6 @@
 // Copied beside the two unpacked tarballs by scripts/test-packed.mjs.
 import assert from 'node:assert/strict'
-import { readFileSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -378,6 +378,39 @@ test('the real AgentLoop returns evidence and a denied mutation to subsequent pr
   } finally {
     answer = 'allowed-once'
   }
+})
+
+test('two profile state directories isolate watches and rules but retain the shared advisory index', async () => {
+  const a = join(process.cwd(), 'profile data', '一')
+  const b = join(process.cwd(), 'profile data', '二')
+  const ruleId = 'install-script'
+  const select = async stateDir => {
+    await fiber.dispose()
+    fiber = await ctx.plugin(plugin, { stateDir })
+  }
+  try {
+    await select(a)
+    await success('settings_set', { key: 'test.scope', value: 'A' })
+    await success('rule_disable', { ruleId })
+    await success('watch_add', { name: 'fixture-paper' })
+    assert.equal(existsSync(join(a, 'npm-safe.db')), true)
+    assert.equal(existsSync(join(a, 'rules.json')), true)
+    await select(b)
+    assert.equal(await success('settings_get', { key: 'test.scope' }), 'test.scope=(unset)')
+    assert.match(await success('rules_list'), /^install-script \[enabled\]/m)
+    assert.equal(await success('watch_list'), '(empty)')
+    const retired = await success('check_package', { name: 'fixture-retired', version: '1.0.0', localFirst: true })
+    assert.equal(retired.advisoryStatus, 'matched')
+    await select(a)
+    assert.equal(await success('settings_get', { key: 'test.scope' }), 'test.scope=A')
+    assert.match(await success('rules_list'), /^install-script \[disabled\]/m)
+    assert.match(await success('watch_list'), /fixture-paper/)
+  } finally {
+    await select(undefined)
+  }
+  assert.equal(await success('settings_get', { key: 'test.scope' }), 'test.scope=(unset)')
+  assert.equal(await success('watch_list'), '(empty)')
+  assert.match(await success('rules_list'), /^install-script \[enabled\]/m)
 })
 
 test('approved configuration updates persist across plugin unload and reload', async () => {

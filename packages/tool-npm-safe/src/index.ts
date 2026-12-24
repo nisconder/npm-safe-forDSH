@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { NpmSafeEngine, SourceReviewBudget } from '@npm-safe/core-dsh'
 import type { SecurityLevel, Severity } from '@npm-safe/core-dsh'
 import {
@@ -74,9 +76,31 @@ function scanMode(args: { deep?: boolean; localFirst?: boolean }) {
     : { deep: args.deep ?? false }
 }
 
-export function apply(ctx: Context) {
-  // 引擎实例在插件挂载时创建，卸载时关闭（释放 SQLite 连接与调度定时器）。
-  const engine = new NpmSafeEngine()
+export interface Config {
+  /** Trusted, host-selected directory for this profile's database, settings and rule plugins. */
+  readonly stateDir?: string
+}
+
+function openEngine({ stateDir }: Config) {
+  if (stateDir === undefined) return new NpmSafeEngine()
+  // A profile is long-lived. Never resolve its writable state against a changing
+  // agent workspace or accept a state path from a tool argument.
+  if (typeof stateDir !== 'string' || !isAbsolute(stateDir) || stateDir.includes('\0') ||
+    (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(stateDir))) {
+    throw new Error('npm-safe stateDir must be an absolute local path')
+  }
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  return new NpmSafeEngine({
+    dbPath: join(stateDir, 'npm-safe.db'),
+    rulesConfigPath: join(stateDir, 'rules.json'),
+    llmConfigPath: join(stateDir, 'llm.json'),
+    rulesDir: join(stateDir, 'rules'),
+    // Keep using the shared, read-only malware index (or NPM_SAFE_MALWARE_INDEX).
+  })
+}
+
+export function apply(ctx: Context, config: Config = {}) {
+  const engine = openEngine(config)
   function requireRule(ruleId: string) {
     if (!engine.listRules().some(rule => rule.id === ruleId)) {
       throw new Error('Unknown rule: ' + clip(ruleId, MAX_LABEL))

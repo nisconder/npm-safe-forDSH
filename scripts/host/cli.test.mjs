@@ -133,6 +133,8 @@ test('the real CLI selects the packed layer, dispatches through the booted profi
 })
 
 async function exerciseProfile(dir, profile) {
+  const stateDir = join(root, 'profile state', profile)
+  assert.equal(existsSync(stateDir), false)
   for (const file of ['cli-provider.mjs', 'agent-turn.mjs', 'registry-fixture.mjs']) {
     copyFileSync(join(import.meta.dirname, file), join(dir, file))
   }
@@ -140,6 +142,7 @@ async function exerciseProfile(dir, profile) {
   const original = readFileSync(patch)
   try {
     writeFileSync(patch, JSON.stringify([
+      { id: 'tool-npm-safe', config: { stateDir } },
       { id: 'agent-default-model', config: { provider: 'fixture', model: 'offline' } },
       ...['session-title-llm', 'session-telemetry-otel', 'llm-deepseek', 'llm-deepseek-account',
         'llm-pi-ai', 'upstream-skills'].map(id => ({ id, disabled: true })),
@@ -148,10 +151,13 @@ async function exerciseProfile(dir, profile) {
       { insert: [{ id: 'e2e-provider', name: './cli-provider.mjs', config: { sdk: profile === 'sdk' } }] },
     ]))
     if (profile === 'sdk') {
-      return await runSdk(bin, cliEnvironment(), await fromCli('@deepseek-ai/dsh-sdk-protocol'))
+      await runSdk(bin, cliEnvironment(), await fromCli('@deepseek-ai/dsh-sdk-protocol'))
+      assert.ok(existsSync(join(stateDir, 'npm-safe.db')))
+      return
     }
     const run = (...args) => dsh('--profile', 'headless', '--json', ...args).trim().split(/\r?\n/).map(line => JSON.parse(line))
     const events = run('Inspect the test release')
+    assert.ok(existsSync(join(stateDir, 'npm-safe.db')))
     assert.equal(events[0].type, 'session')
     const { sessionId } = events[0]
     assert.ok(sessionId)

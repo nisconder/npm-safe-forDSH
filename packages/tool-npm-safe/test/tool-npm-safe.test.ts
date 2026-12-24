@@ -153,6 +153,14 @@ function createStubContext() {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+describe('profile configuration', () => {
+  it.each(['', 'project/data', '../data', './data', 'profile\0path', null, 42])('rejects invalid stateDir %j before registration', stateDir => {
+    const { ctx, capturedTools } = createStubContext()
+    expect(() => apply(ctx, { stateDir: stateDir as string })).toThrow('absolute local path')
+    expect(capturedTools).toHaveLength(0)
+  })
+})
+
 describe('tool-npm-safe plugin', () => {
   let capturedTools: any[]
   let capturedJobSpecs: any[]
