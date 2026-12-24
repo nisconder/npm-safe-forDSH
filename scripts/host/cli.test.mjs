@@ -185,6 +185,7 @@ async function exerciseProfile(dir, profile) {
 const { PROFILE_TEMPLATES } = await fromCli('@deepseek-ai/dsh-official-bundles')
 const stock = Object.keys(PROFILE_TEMPLATES).filter(p => PROFILE_TEMPLATES[p].bundles.includes('@deepseek-ai/dsh-base'))
 assert.ok(stock.includes('web') && stock.includes('headless'))
+if (process.env.TEST_SDK) assert.ok(stock.includes('sdk'), 'This CLI has no SDK profile')
 for (const profile of stock) test('stock profile loads the bundle and restores its original configuration: ' + profile, async () => {
   const baseline = dsh('--profile', profile, '--dump-config')
   for (const id of ['dsh-tools', 'dsh-working-directory', 'dsh-jobs-local']) {

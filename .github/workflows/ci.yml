@@ -23,10 +23,5 @@ jobs:
           cache: pnpm
 
       - run: node scripts/use-core-tarball.mjs --check
-      - run: node --test scripts/core-archive.test.mjs
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run build
-      - run: pnpm run typecheck
-      - run: pnpm run test
-      - run: pnpm run test:host
-      - run: pnpm run test:profile
+      - run: pnpm run gauntlet

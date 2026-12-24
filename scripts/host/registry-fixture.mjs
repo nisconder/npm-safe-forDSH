@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-function archive(manifest, files) {
-  const dir = mkdtempSync(join(process.cwd(), 'archive-'))
+function archive(root, manifest, files) {
+  const dir = mkdtempSync(join(root, 'archive-'))
   mkdirSync(join(dir, 'package'))
   writeFileSync(join(dir, 'package/package.json'), JSON.stringify(manifest))
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, 'package', name), text)
@@ -32,7 +32,7 @@ export function createIndex() {
   }
 }
 
-export function createRegistry() {
+export function createRegistry(root = process.cwd()) {
   const metadata = new Map()
   const tarballs = new Map()
   const requests = []
@@ -42,7 +42,7 @@ export function createRegistry() {
 
   function publish(name, version = '1.0.0', options = {}) {
     const manifest = { name, version, main: 'index.js', scripts: {}, ...options.manifest }
-    const bytes = archive(manifest, { 'index.js': 'module.exports = 42', ...options.files })
+    const bytes = archive(root, manifest, { 'index.js': 'module.exports = 42', ...options.files })
     const tarball = origin + '/-/fixture-' + tarballs.size + '.tgz'
     const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
     tarballs.set(tarball, bytes)

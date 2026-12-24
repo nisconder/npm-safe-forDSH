@@ -69,6 +69,15 @@ export function packCandidate(scratch, { plugin, facade }) {
   return bundled
 }
 
+export function archiveNames({ facade, plugin }, local) {
+  const filename = pkg => pkg.name.slice(1).replace('/', '-') + '-' + pkg.version + '.tgz'
+  return [
+    ['core.tgz', filename(facade)],
+    ['tool-npm-safe.tgz', filename(plugin)],
+    ...(local ? [['candidate.tgz', filename(local)]] : []),
+  ]
+}
+
 if (import.meta.main) {
   const scratch = mkdtempSync(join(tmpdir(), 'npm-safe-pack-'))
   try {
@@ -77,10 +86,9 @@ if (import.meta.main) {
     const target = resolve(process.argv[2] ?? join(root, 'release-assets', 'adapters-' + pair.plugin.version))
     mkdirSync(target, { recursive: true })
     const sums = []
-    for (const [file, pkg] of [['core', pair.facade], ['tool-npm-safe', pair.plugin], ['candidate', local]]) {
-      const filename = pkg.name.slice(1).replace('/', '-') + '-' + pkg.version + '.tgz'
+    for (const [file, filename] of archiveNames(pair, local)) {
       const out = join(target, filename)
-      copyFileSync(join(scratch, file + '.tgz'), out)
+      copyFileSync(join(scratch, file), out)
       sums.push(sha512(out) + '  ' + filename)
       console.log(out)
     }
