@@ -25,24 +25,20 @@ npm 供应链安全工具。
 
 让 DSH 在安装前检查**具体版本**，并把命中的规则、源码位置、扫描覆盖范围和风险等级带回同一轮对话。插件由智能体按需调用。要强制拦截安装命令，还需在宿主或 CI 中执行自己的安装策略。
 
-本分支是 **2.1.0 候选版**。顶部 npm 徽章指向公开版本。候选版固定使用已发布的 `@npm-safe/core@2.1.0`，内置 12 条元数据规则与 47 条内容规则。单独打包的开发核心可能提供不同的规则，使用 `rules_list` 核对当前实例。
+**2.1.0 版**固定使用 `@npm-safe/core-dsh@2.1.0` 和 `@npm-safe/core@2.1.0`，内置 12 条元数据规则与 47 条内容规则。顶部 npm 徽章显示仓库公开版本。请在 DSH 组件来源中查看已安装的版本，用 `rules_list` 核对当前实例的规则。
 
 ## 安装
 
 以下步骤使用 DSH `0.3.0-rc.4` 的 `web` 配置。插件要求 Node.js 24.9 以上，官方 CLI 的要求更高，使用 Node.js 24.22.3 可同时满足两者。先确认 `dsh --version` 和 `pnpm --version`。
 
-### 从候选包安装
-
-在仓库根目录运行。已有 `.tgz` 时可以改用它的完整路径。候选包内置了适配层，包管理器仍需解析共享核心及其生产依赖。
+直接从 npm 安装插件，DSH 会自动解析同版本的适配层和扫描核心。
 
 ```bash
-dsh plugin --profile web add ./release-assets/adapters-2.1.0/npm-safe-dsh-tool-npm-safe-2.1.0-local.0.tgz --allow-build=better-sqlite3
+dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.1.0 --allow-build=better-sqlite3
 dsh --profile web --dump-config
 ```
 
-在输出中确认有 `@npm-safe/dsh-tool-npm-safe`，重启已有会话或运行 `dsh --profile web`。`--allow-build=better-sqlite3` 允许 SQLite 原生驱动的构建步骤，请先核对你的安装策略。隔离验收禁用了安装脚本并复用同版本本机绑定，未验证首次编译。若使用独立的 `-trial.` 试用包，将上面的文件路径换成试用包路径。两者占用同一个插件名，建议分开测试。
-
-如需[升级和回退测试](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback)，每次替换前先退出该 profile 的 DSH 进程。验收会复用同一个临时数据库，检查设置和关注列表，并对比切换前后的扫描结果。
+在输出中确认有 `@npm-safe/dsh-tool-npm-safe`，重启已有会话或运行 `dsh --profile web`。`--allow-build=better-sqlite3` 允许 SQLite 原生驱动的构建步骤，请先核对你的安装策略。隔离验收禁用了安装脚本并复用同版本本机绑定，未验证首次编译。
 
 Web 端请选择 **Standard**。Chat 预设只允许网页搜索与抓取工具。配置会话模型后，可以试用这条请求。
 
@@ -64,6 +60,8 @@ pnpm run gauntlet --rounds 2
 ```
 
 `gauntlet` 默认离线，校验核心和实际安装文件，执行编译、类型检查、单测、宿主测试与插件管理器测试。每一轮重新打包并逐字节比较。通过后在 `release-assets/adapters-2.1.0/` 生成两个常规包、一个 `-local.0` 候选包、`SHA512SUMS` 和 `gauntlet-report.json`。只需打包已有构建时用 `pnpm run pack:local`。
+
+测试本地构建时，将安装命令中的 npm 包名与版本换成 `-local.0.tgz` 文件的路径。这个包内置适配层，仍需解析共享核心及其依赖。开发试用包建议使用独立的 profile。如需[升级和回退测试](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback)，每次替换前先退出该 profile 的 DSH 进程。
 
 默认测试使用仓库锁定的 DSH 组件。完整 CLI、跨版本测试、真实 npm 样本和开发核心对照均为显式选项。详见[验收指南](docs/DSH-ACCEPTANCE.md)。
 

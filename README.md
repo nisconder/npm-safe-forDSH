@@ -24,26 +24,20 @@
 
 Ask DSH to inspect an **exact npm release** before installing it. The agent gets a score, a risk level, findings, file locations and coverage information in the conversation. The agent chooses when to call these tools. Enforce mandatory install checks in the host or CI. Shell commands remain outside the plugin's control.
 
-This branch contains the **2.1.0 release candidate**. The npm badge tracks the public package. The candidate pins the published `@npm-safe/core@2.1.0` with 12 metadata rules and 47 content rules. Separate development trials can have different rule sets. Check `rules_list` on the running instance.
+**Version 2.1.0** pins `@npm-safe/core-dsh@2.1.0` and `@npm-safe/core@2.1.0` with 12 metadata rules and 47 content rules. The npm badge tracks the registry. Check the plugin's source details in DSH for the installed version and use `rules_list` to see the active rules.
 
 ## Install
 
 The example uses the `web` profile in DSH `0.3.0-rc.4`. The adapter requires Node.js 24.9 or later. The CLI has a stricter engine range. Node.js 24.22.3 works for both. Check `dsh --version` and `pnpm --version` first.
 
-### Install a local candidate
-
-Use these commands from the repository root, or supply the full path to an existing archive. The candidate includes the facade. The package manager still needs access to the shared scanner and its production dependencies.
+Install the plugin from npm. DSH resolves the matching facade and scanner automatically.
 
 ```bash
-dsh plugin --profile web add ./release-assets/adapters-2.1.0/npm-safe-dsh-tool-npm-safe-2.1.0-local.0.tgz --allow-build=better-sqlite3
+dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.1.0 --allow-build=better-sqlite3
 dsh --profile web --dump-config
 ```
 
 Look for `@npm-safe/dsh-tool-npm-safe` in the configuration. Restart the profile or start it with `dsh --profile web`. Review your installation policy before granting `--allow-build=better-sqlite3`. This permits the native SQLite driver's build step. The isolated acceptance tests disable install scripts and reuse a matching native binding, so they do not test a fresh native build.
-
-For a private `-trial.` archive, substitute its path. Both variants use the same plugin name. Keep them in separate test profiles.
-
-For a deliberate [upgrade and rollback test](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback), stop the running profile before each replacement. The acceptance suite checks that the same database can retain settings and watches across both switches.
 
 Select **Standard** in Web. The Chat preset restricts tool visibility to web search and fetch. With a conversation provider configured, try this request.
 
@@ -65,6 +59,8 @@ pnpm run gauntlet --rounds 2
 ```
 
 The gauntlet runs offline by default. It validates the scanner archive, installed files and lockfile, builds and typechecks both packages, runs unit tests and drives the DSH host and official plugin manager. Each round repacks the adapters and compares their bytes. Successful runs put two standard tarballs, one `-local.0` candidate, `SHA512SUMS` and `gauntlet-report.json` in `release-assets/adapters-2.1.0/`. To package an existing build, run `pnpm run pack:local`.
+
+To test a local build, replace the npm specifier in the install command with the path to the `-local.0.tgz` archive. It includes the facade and still requires the shared scanner and its dependencies. Use separate profiles for private trials. For an [upgrade and rollback test](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback), stop the running profile before each replacement.
 
 See [DSH acceptance](docs/DSH-ACCEPTANCE.md) to add an isolated CLI, other DSH releases, a live npm sample or an independently built scanner.
 

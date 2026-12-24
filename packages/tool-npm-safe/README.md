@@ -10,19 +10,18 @@ A [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness) plug
 
 ## Installation
 
-The 2.1.0 adapter uses `@npm-safe/core-dsh@2.1.0` and the published
-`@npm-safe/core@2.1.0`. Use a local candidate before both adapters are
-published. Replace the archive path with your copy.
+Install the plugin in the profile you will use. Version 2.1.0 pins
+`@npm-safe/core-dsh@2.1.0` and the published `@npm-safe/core@2.1.0`.
 
 ```bash
-dsh plugin --profile web add ./npm-safe-dsh-tool-npm-safe-2.1.0-local.0.tgz --allow-build=better-sqlite3
+dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.1.0 --allow-build=better-sqlite3
 dsh --profile web --dump-config
 ```
 
-For a registry version, replace the archive path with the published package
-specifier, for example `@npm-safe/dsh-tool-npm-safe@2.1.0` once it is available.
-The candidate includes the facade. A `-trial.` archive additionally embeds a
-private development scanner. Both still require native SQLite.
+The npm badge shows the registry version. Check the plugin source details
+in DSH for the installed build. For local testing, replace the package
+specifier with a path to the archive. A `-local.0` build includes the facade.
+A `-trial.` archive also embeds a private scanner. Both require native SQLite.
 
 The build permission in the command is for `better-sqlite3`. Check local
 installation policy before granting it. Restart DSH after installation.

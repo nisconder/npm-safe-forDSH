@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased — 2.1.0 candidate
+## 2.1.0 - 2026-12-24
 
 - Pin both DSH adapters to the verified `@npm-safe/core@2.1.0` release.
+  The published plugin now requires the exact matching facade version.
   Keep optional private scanner trials in separate archives with source digests.
 - Support packed installation in DSH 0.2.2-rc.3, 0.3.0-rc.4, 0.3.0-rc.5 and
   0.4.0-alpha.1. Add a repeatable [acceptance suite](docs/DSH-ACCEPTANCE.md)
