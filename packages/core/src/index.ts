@@ -9,7 +9,7 @@ import {
   readProjectDependencies,
   shouldFailCi,
 } from '@npm-safe/core'
-import type { CheckResult, ScanFinding } from '@npm-safe/core'
+import type { CheckResult, ScanFinding, SourceReviewBudget } from '@npm-safe/core'
 type SearchResult = Awaited<ReturnType<SharedNpmSafeEngine['searchPackages']>>[number]
 
 export * from '@npm-safe/core'
@@ -31,6 +31,8 @@ export interface CiScanOptions {
   readonly lockfile?: boolean
   readonly prod?: boolean
   readonly deep?: boolean
+  readonly localFirst?: boolean
+  readonly reviewBudget?: SourceReviewBudget
   readonly signal?: AbortSignal
 }
 
@@ -45,6 +47,8 @@ function collectFindings(result: CheckResult): ScanFinding[] {
   ]
 }
 
+type Assessment = CheckResult['security']
+
 export interface PackageResult {
   readonly name: string
   readonly exists: boolean
@@ -53,9 +57,61 @@ export interface PackageResult {
   readonly score: number
   readonly findingCount: number
   readonly deepScanStatus?: 'complete' | 'partial' | 'failed'
+  readonly deepScanReason?: string
+  readonly filesScanned?: number
+  readonly integrityVerified?: boolean
+  readonly reviewRoute?: Assessment['reviewRoute']
+  readonly advisoryStatus?: NonNullable<Assessment['malwareAdvisories']>['status']
+  readonly advisoryIds?: readonly string[]
+  readonly advisoryScope?: 'all-versions' | 'exact-version'
+  readonly startupReviewCount?: number
+  readonly startupReviewReasons?: readonly string[]
+  readonly deferredRuntimePaths?: number
+  readonly sourceReviewStatus?: NonNullable<Assessment['sourceReview']>['status']
+  readonly sourceVerdict?: NonNullable<Assessment['sourceReview']>['verdict']
+  readonly sourceReviewCalls?: number
   readonly error?: string
   readonly failed?: boolean
   readonly findings?: readonly ScanFinding[]
+}
+
+/** Keep release identity and evidence consistent across individual, batch and CI results. */
+export function summarizeCheck(result: CheckResult) {
+  const { staticScan, malwareAdvisories, reviewRoute, sourceReview } = result.security
+  const content = staticScan?.contentScan
+  const startup = content?.startupAnalysis
+  const findings = collectFindings(result)
+  return {
+    name: result.packageName,
+    exists: result.exists,
+    version: result.unavailableRelease?.version ?? result.latestVersion,
+    level: result.security.overallLevel,
+    score: result.security.overallScore,
+    findingCount: findings.length,
+    findings,
+    ...(content && {
+      deepScanStatus: content.status,
+      filesScanned: content.filesScanned,
+      integrityVerified: content.integrityVerified,
+      ...(content.reason && { deepScanReason: content.reason }),
+    }),
+    ...(reviewRoute && { reviewRoute }),
+    ...(malwareAdvisories && {
+      advisoryStatus: malwareAdvisories.status,
+      advisoryIds: malwareAdvisories.advisories,
+      ...(malwareAdvisories.datadog && { advisoryScope: malwareAdvisories.datadog.scope }),
+    }),
+    ...(startup && {
+      startupReviewCount: startup.reviews.length,
+      startupReviewReasons: [...new Set(startup.reviews.map(review => review.reason))],
+      deferredRuntimePaths: startup.deferredRuntimePaths,
+    }),
+    ...(sourceReview && {
+      sourceReviewStatus: sourceReview.status,
+      sourceVerdict: sourceReview.verdict,
+      sourceReviewCalls: sourceReview.calls,
+    }),
+  } satisfies PackageResult
 }
 
 export interface CiReport {
@@ -84,8 +140,11 @@ export class NpmSafeEngine extends SharedNpmSafeEngine {
 
   /** Format shared dependency parsing and risk policy for the DSH CI tool. */
   async ciScan(options: CiScanOptions = {}): Promise<CiReport> {
+    throwIfAborted(options.signal)
     const dir = options.dir ?? process.cwd()
     const failLevel = options.failLevel ?? SecurityLevel.Dangerous
+    const deep = options.deep === true || options.localFirst === true
+    if (options.reviewBudget && !options.localFirst) throw new Error('reviewBudget requires localFirst')
     if (!Object.hasOwn(SECURITY_LEVEL_RANK, failLevel)) {
       throw new Error(`Unknown CI failure level: ${failLevel}`)
     }
@@ -103,35 +162,42 @@ export class NpmSafeEngine extends SharedNpmSafeEngine {
       try {
         const result = await this.checkPackage(dep.name, {
           version: dep.version,
-          deep: options.deep,
+          deep,
+          localFirst: options.localFirst,
+          reviewBudget: options.reviewBudget,
           signal: options.signal,
         })
+        throwIfAborted(options.signal)
+        const row = summarizeCheck(result)
         // Manifest versions can be ranges or dist-tags; only lockfiles require
         // an exact match with the resolved version returned by the shared core.
-        if (options.lockfile && dep.version && result.exists && result.latestVersion !== dep.version) {
-          throw new Error(`Requested ${dep.name}@${dep.version} but checked ${result.latestVersion}`)
+        if ((result.unavailableRelease || (options.lockfile && dep.version && row.exists)) && row.version !== dep.version) {
+          throw new Error(`Requested ${dep.name}@${dep.version} but checked ${row.version}`)
         }
-        const findings = collectFindings(result)
-        const deepScanStatus = result.security.staticScan?.contentScan?.status
-        const deepIncomplete = options.deep === true && deepScanStatus !== 'complete'
-        const packageFailed = !result.exists
-          || shouldFailCi(result.security.overallLevel, failLevel, findings)
-          || deepIncomplete
+        const deepIncomplete = deep && row.deepScanStatus !== 'complete'
+        let historyError = false
+        if (row.exists) {
+          try {
+            await this.recordCheckHistory(result)
+          } catch {
+            throwIfAborted(options.signal)
+            historyError = true
+            summary.errors++
+          }
+        }
+        const packageFailed = !row.exists || row.advisoryStatus === 'matched'
+          || shouldFailCi(row.level, failLevel, row.findings)
+          || deepIncomplete || historyError
         if (deepIncomplete) summary.deepIncomplete++
         failed ||= packageFailed
         packages.push({
+          ...row,
           name: dep.name,
-          exists: result.exists,
-          version: result.latestVersion,
-          level: result.security.overallLevel,
-          score: result.security.overallScore,
-          findingCount: findings.length,
-          ...(deepScanStatus ? { deepScanStatus } : {}),
+          version: row.version || dep.version || '',
           failed: packageFailed,
-          findings,
+          ...(historyError && { error: 'Could not record scan history' }),
         })
-        summary[result.security.overallLevel]++
-        if (result.exists) await this.recordCheckHistory(result)
+        summary[row.level]++
       } catch (error) {
         throwIfAborted(options.signal)
         packages.push({
