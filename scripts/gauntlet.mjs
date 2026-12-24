@@ -93,6 +93,12 @@ function run(stage, argv, round) {
     record.plugin = versions?.[2]
     record.scanner = versions?.[3]
     assert.ok(record.dsh, 'No DSH release identified')
+    record.cordis = result.stdout.match(/^Cordis (\S+)/m)?.[1]
+    assert.ok(record.cordis, 'Missing Cordis version')
+    record.structuralControl = result.stdout.match(/^DSH_STRUCTURAL_CONTROL (absent|filler-log 2)/m)?.[1]
+    assert.ok(record.structuralControl, 'Missing scanner comparison')
+    const previous = stages.find(row => row.round && row.scanner === record.scanner)
+    if (previous) assert.equal(record.structuralControl, previous.structuralControl, 'Inconsistent control across hosts')
     if (args['candidate-cache']) {
       const match = result.stdout.match(/^Verified (\d+) installed candidate files/m)
       assert.ok(Number(match?.[1]) > 0, 'No package-level file verification')
@@ -110,8 +116,6 @@ function run(stage, argv, round) {
     record.rpc = Object.fromEntries([...output.matchAll(/^DSH (sdk[\w-]*) JSON-RPC verified (\d+) calls and (\d+) approvals/gm)]
       .map(([, id, calls, approvals]) => [id, { calls: Number(calls), approvals: Number(approvals) }]))
     assert.equal(Object.keys(record.rpc).length, 6, 'Expected SDK and five presets')
-    record.structuralControl = output.match(/^DSH_STRUCTURAL_CONTROL (absent|filler-log 2)/m)?.[1]
-    assert.ok(record.structuralControl, 'Missing scanner comparison')
     if (args['live-registry']) {
       const match = output.match(/^LIVE_PACKAGE is-number@7\.0\.0 complete verified (\d+) files/m)
       assert.ok(Number(match?.[1]) > 0, 'No verified registry sample')
@@ -126,8 +130,9 @@ function run(stage, argv, round) {
     }
     assert.ok(record.pass > 0 && !record.fail && !record.cancelled, 'No successful run')
     if (record.skipped) {
-      assert.ok((stage === 'host' || stage === 'host-trial') && record.skipped === 1 &&
+      assert.ok((stage === 'host' || stage === 'host-trial') && record.dsh === '0.2.2-rc.3' && record.skipped === 1 &&
         result.stdout.includes('This DSH release only supports a local working directory'), 'Unexpected skipped test')
+      record.skipReason = 'Remote working directory selection is unavailable in this DSH release'
     }
   }
   stages.push(record)

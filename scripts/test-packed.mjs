@@ -51,7 +51,7 @@ const hostRoot = profile ? join(scratch, 'host') : scratch
 const modules = join(hostRoot, 'node_modules')
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'))
 
-function link(directory, name, source = join(directory, 'node_modules', name)) {
+function link(name, source = join(hostDir, 'node_modules', name)) {
   const target = join(modules, name)
   mkdirSync(dirname(target), { recursive: true })
   symlinkSync(realpathSync(source), target, 'junction')
@@ -125,7 +125,7 @@ try {
     env.TEST_NATIVE_BINDING = createRequire(join(source, 'package.json')).resolve('better-sqlite3/package.json')
     if (!profile) installInHost(local, env)
   } else {
-    link(null, release.name, source)
+    link(release.name, source)
   }
   const dependencies = {}
   const versions = new Set()
@@ -134,12 +134,15 @@ try {
   if (cli) peers.splice(0, peers.length, '@deepseek-ai/dsh')
   else if (profile) peers.push('@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-plugin-manager')
   for (const name of peers) {
-    link(hostDir, name)
+    link(name)
     dependencies[name] = readJson(join(modules, name, 'package.json')).version
     if (name.startsWith('@deepseek-ai/dsh')) versions.add(dependencies[name])
   }
   assert.equal(versions.size, 1, 'DSH testkit and peers must belong to a single release')
   const installedVersion = cache ? local.version : plugin.version
+  const cordis = cli ? createRequire(realpathSync(join(modules, '@deepseek-ai/dsh/package.json')))
+    .resolve('@deepseek-ai/cordis/package.json') : join(modules, '@deepseek-ai/cordis/package.json')
+  console.log('Cordis ' + readJson(cordis).version)
   console.log(`DSH ${[...versions][0]}, plugin ${installedVersion}, shared scanner ${trial?.pkg.version ?? scanner.version}`)
   if (profile) {
     writeFileSync(join(hostRoot, 'package.json'), JSON.stringify({

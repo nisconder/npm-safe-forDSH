@@ -8,7 +8,7 @@ import { boot, composeEntries, createRuntimeResolution, loadProfileDirectory, Pl
   readProfilePatches } from '@deepseek-ai/dsh-app-boot'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import Jobs from '@deepseek-ai/dsh-jobs-local'
-import { createIndex, createRegistry } from './registry-fixture.mjs'
+import { createIndex, createRegistry, verifyScannerControl } from './registry-fixture.mjs'
 
 const root = process.cwd()
 assert.equal(realpathSync(homedir()), realpathSync(root))
@@ -41,15 +41,20 @@ const ctx = await boot('dsh', config, patches, async host => {
 })
 try {
   assert.equal((ctx.tools.getAll?.() ?? ctx.tools.definitions()).length, 14)
-  const { results } = await ctx.tools.execute({
-    calls: [{ type: 'tool-call', id: 'profile-scan', name: 'check_package',
-      arguments: JSON.stringify({ name: 'fixture-worker', version: '1.0.0', deep: true }) }],
-    signal: AbortSignal.timeout(10_000),
-  })
-  const { result } = results[0]
+  let count = 0
+  async function call(name, args) {
+    const { results } = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: 'profile-' + ++count, name, arguments: JSON.stringify(args) }],
+      signal: AbortSignal.timeout(10_000),
+    })
+    assert.equal(results.length, 1)
+    return results[0].result
+  }
+  const result = await call('check_package', { name: 'fixture-worker', version: '1.0.0', deep: true })
   assert.equal(result.isError, false, result.error?.message)
   assert.equal(result.value.integrityVerified, true)
   assert.match(result.content[0].text, /setup\.cjs/)
+  await verifyScannerControl(call)
   assert.deepEqual(registry.unexpected, [])
 } finally {
   await ctx.fiber.dispose()

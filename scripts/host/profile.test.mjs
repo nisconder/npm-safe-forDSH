@@ -93,6 +93,9 @@ test('DSH installs, selects, boots, scans and removes the packed bundle without 
     cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, timeout: 30_000,
   })
   assert.match(output, /DSH_PROFILE_BOOT_PASSED/)
+  const marker = output.match(/^DSH_STRUCTURAL_CONTROL (absent|filler-log 2)/m)
+  assert.ok(marker)
+  console.log(marker[0])
   const removed = await run(['remove', name])
   assert.equal(removed.exitCode, 0, removed.output)
   assert.deepEqual(load().layers, [])

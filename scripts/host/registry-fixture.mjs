@@ -1,4 +1,5 @@
 // Synthetic package bytes. Only the HTTP boundary is substituted. Never install a fixture.
+import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
@@ -32,6 +33,27 @@ export function createIndex() {
   } finally {
     db.close()
   }
+}
+
+// Compare the public DSH output with the rule inventory in the same process.
+// Neither a source version nor an archive name can prove which code ran.
+export async function verifyScannerControl(call) {
+  const id = 'content-dependency-padding'
+  const rules = await call('rules_list', {})
+  assert.equal(rules.isError, false, rules.error?.message)
+  const enabled = rules.value.includes(id + ' [enabled]')
+  const result = await call('check_package', { name: 'fixture-placeholder', localFirst: true })
+  assert.equal(result.isError, false, result.error?.message)
+  const finding = result.value.findings.find(row => row.ruleId === id)
+  if (enabled) {
+    assert.deepEqual(finding?.context, { dependencyShape: 'filler-log', dependencyCount: 2 })
+    assert.match(result.content[0].text, /filler-log, 2 dependencies/)
+    assert.equal(result.value.level, 'suspicious')
+  } else {
+    assert.equal(finding, undefined)
+    assert.equal(result.value.level, 'safe')
+  }
+  console.log('DSH_STRUCTURAL_CONTROL ' + (enabled ? 'filler-log 2' : 'absent'))
 }
 
 export function createRegistry(root = process.cwd()) {

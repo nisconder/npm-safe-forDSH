@@ -10,7 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import Jobs from '@deepseek-ai/dsh-jobs-local'
 import Approval from '@deepseek-ai/dsh-user-approval'
-import { createIndex, createRegistry } from './registry-fixture.mjs'
+import { createIndex, createRegistry, verifyScannerControl } from './registry-fixture.mjs'
 import { exerciseAgentTurn } from './agent-turn.mjs'
 
 assert.equal(realpathSync(homedir()), realpathSync(import.meta.dirname), 'Run with pnpm run test:host')
@@ -264,21 +264,7 @@ test('deep selection, schema validation, integrity, evidence and rendering survi
 })
 
 test('structural findings are tied to the loaded scanner and survive the DSH schema', async () => {
-  const id = 'content-dependency-padding'
-  const enabled = (await success('rules_list')).includes(id + ' [enabled]')
-  const name = 'fixture-placeholder'
-  const result = await invoke('check_package', { name, localFirst: true })
-  assert.equal(result.isError, false, result.error?.message)
-  const finding = result.value.findings.find(row => row.ruleId === id)
-  if (enabled) {
-    assert.deepEqual(finding?.context, { dependencyShape: 'filler-log', dependencyCount: 2 })
-    assert.match(result.content[0].text, /filler-log, 2 dependencies/)
-    assert.equal(result.value.level, 'suspicious')
-  } else {
-    assert.equal(finding, undefined)
-    assert.equal(result.value.level, 'safe')
-  }
-  console.log('DSH structural evidence control:', enabled ? 'active' : 'absent in this scanner')
+  await verifyScannerControl(invoke)
 })
 
 test('search and batch use DSH JSON dispatch and preserve the order of scoped inputs', async () => {
