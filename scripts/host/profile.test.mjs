@@ -43,7 +43,7 @@ function prepare(profile) {
   }
   const context = { profile, dir, cwd: root, home, installAnchor }
   const run = (args, extra) => runPluginCommand(context, args, { ...options, ...extra })
-  const add = expected => run(['add', './tool-npm-safe.tgz', '--offline', '--ignore-scripts'], {
+  const add = (expected, archive = './tool-npm-safe.tgz') => run(['add', archive, '--offline', '--ignore-scripts'], {
     expected: { name, version: expected },
   })
   const load = () => loadProfileDirectory('dsh', dir, installAnchor)
@@ -58,6 +58,18 @@ test('DSH restores the profile when the packed version does not match the reques
   assert.equal(result.unmet, 'unexpected-package', result.output)
   assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), before)
   assert.equal(existsSync(join(dir, 'pnpm-lock.yaml')), false)
+  assert.deepEqual(load().layers, [])
+})
+
+test('the single-file trial installs the matching facade inside the plugin', async () => {
+  const { dir, add, run, load } = prepare('candidate')
+  const result = await add(version + '-local.0', './candidate.tgz')
+  assert.equal(result.exitCode, 0, result.output)
+  const plugin = join(dir, 'node_modules', name)
+  assert.equal(read(join(plugin, 'package.json')).private, true)
+  assert.equal(read(join(plugin, 'node_modules/@npm-safe/core-dsh/package.json')).version, version)
+  assert.deepEqual(load().layers.map(layer => layer.packageName), [name])
+  assert.equal((await run(['remove', name])).exitCode, 0)
   assert.deepEqual(load().layers, [])
 })
 

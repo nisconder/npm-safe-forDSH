@@ -5,13 +5,14 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, sep } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { createIndex } from './registry-fixture.mjs'
 
 const root = process.cwd()
 const home = process.env.DSH_HOME
+const cache = process.env.TEST_CANDIDATE_CACHE
 assert.equal(realpathSync(homedir()), realpathSync(root), 'Run with pnpm run test:cli')
 assert.equal(realpathSync(join(root, 'host')), realpathSync(import.meta.dirname))
 assert.equal(home, join(root, '.dsh'))
@@ -38,6 +39,10 @@ function dsh(...args) {
     ...process.env, CI: 'true', TEST_NODE: process.execPath, PNPM_HOME: launcher,
     PATH: launcher + delimiter + process.env.PATH,
   }
+  if (cache) {
+    env.PNPM_HOME = join(cache, 'pnpm')
+    env.XDG_CACHE_HOME = join(cache, 'cache')
+  }
   return execFileSync(process.execPath, [bin, ...args], {
     cwd: root, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 35_000,
   })
@@ -46,6 +51,28 @@ function dsh(...args) {
 function install(profile) {
   const dir = join(home, 'profiles', profile)
   initProfile(dir, [])
+  if (cache) {
+    // Full clean install, including @npm-safe/core, from an audited, populated pnpm cache.
+    // Reuse only the exact-version local native binding to keep every install hook disabled.
+    appendFileSync(join(dir, 'pnpm-workspace.yaml'), '\noffline: true\nignoreScripts: true\n')
+    dsh('plugin', '--profile', profile, 'add', './candidate.tgz', '--offline', '--ignore-scripts')
+    const plugin = join(dir, 'node_modules', name)
+    const facade = join(plugin, 'node_modules/@npm-safe/core-dsh')
+    const core = join(dir, 'node_modules/@npm-safe/core')
+    const sqlite = join(dir, 'node_modules/better-sqlite3')
+    for (const folder of [plugin, facade, core, sqlite]) {
+      assert.ok(realpathSync(folder).startsWith(realpathSync(dir) + sep), 'Expected a profile-local install: ' + folder)
+    }
+    assert.equal(read(join(core, 'package.json')).version, read(join(scanner, 'package.json')).version)
+    assert.equal(read(join(plugin, 'package.json')).private, true)
+    assert.equal(read(join(facade, 'package.json')).version, read(join(plugin, 'package.json')).dependencies['@npm-safe/core-dsh'])
+    const binding = createRequire(join(scanner, 'package.json')).resolve('better-sqlite3/package.json')
+    assert.equal(read(binding).version, read(join(sqlite, 'package.json')).version)
+    const native = 'build/Release/better_sqlite3.node'
+    mkdirSync(dirname(join(sqlite, native)), { recursive: true })
+    copyFileSync(join(dirname(binding), native), join(sqlite, native))
+    return dir
+  }
   appendFileSync(join(dir, 'pnpm-workspace.yaml'), [
     '', 'offline: true', 'ignoreScripts: true', 'overrides:',
     '  "@npm-safe/core-dsh": ' + spec('file:' + join(root, 'core.tgz')),

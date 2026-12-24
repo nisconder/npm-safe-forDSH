@@ -1,6 +1,7 @@
 // Run the published entrypoints with the repository's locked host peers and SQLite binding.
 // All tests are offline unless --cli <host> --live-registry is explicitly requested.
 import assert from 'node:assert/strict'
+import { packAdapters, packCandidate } from './pack-adapters.mjs'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,18 +21,6 @@ const hostRoot = profile ? join(scratch, 'host') : scratch
 const modules = join(hostRoot, 'node_modules')
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'))
 
-function pack(folder, name) {
-  const archive = join(scratch, folder + '.tgz')
-  execFileSync(process.execPath, [pnpm, '--dir', 'packages/' + folder, 'pack', '--out', archive], { cwd: root })
-  const dest = join(profile ? join(scratch, 'inspect') : modules, name)
-  mkdirSync(dest, { recursive: true })
-  execFileSync('tar', ['-xzf', archive, '-C', dest, '--strip-components=1'])
-  const pkg = readJson(join(dest, 'package.json'))
-  assert.equal(pkg.name, name)
-  assert.ok(!JSON.stringify(pkg.dependencies).includes('workspace:'))
-  return pkg
-}
-
 function link(directory, name) {
   const target = join(modules, name)
   mkdirSync(dirname(target), { recursive: true })
@@ -39,12 +28,9 @@ function link(directory, name) {
 }
 
 try {
-  const facade = pack('core', '@npm-safe/core-dsh')
-  const plugin = pack('tool-npm-safe', '@npm-safe/dsh-tool-npm-safe')
-  const release = readJson(join(root, 'vendor/core-release.json'))
-  assert.equal(plugin.version, facade.version)
-  assert.equal(plugin.dependencies[facade.name], facade.version)
-  assert.equal(facade.dependencies[release.name], release.version)
+  const pair = packAdapters(scratch, profile ? join(scratch, 'inspect') : modules)
+  const { plugin, release } = pair
+  if (profile) packCandidate(scratch, pair)
   link(join(root, 'packages/core'), release.name)
   assert.equal(readJson(join(modules, release.name, 'package.json')).version, release.version)
   const dependencies = {}
@@ -76,7 +62,12 @@ try {
     XDG_CONFIG_HOME: join(scratch, 'config'), XDG_CACHE_HOME: join(scratch, 'cache'),
     LOCALAPPDATA: join(scratch, 'Local'), APPDATA: join(scratch, 'Roaming'),
   }
-  if (cli && process.argv[4] === '--live-registry') env.TEST_LIVE_REGISTRY = '1'
+  if (cli && process.argv.includes('--live-registry')) env.TEST_LIVE_REGISTRY = '1'
+  if (cli && process.argv.includes('--candidate-cache')) {
+    const cacheDir = process.argv[process.argv.indexOf('--candidate-cache') + 1]
+    assert.ok(cacheDir, 'Provide a prepared, dedicated offline pnpm cache')
+    env.TEST_CANDIDATE_CACHE = realpathSync(cacheDir)
+  }
   for (const key of ['PATH', 'SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR', 'LANG']) {
     if (process.env[key]) env[key] = process.env[key]
   }
