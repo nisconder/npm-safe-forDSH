@@ -19,13 +19,13 @@ const { values: args, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     cli: path, profile: flag, 'verify-packs': path, 'dev-core': path, 'trial-core': path,
-    'candidate-cache': path, 'live-registry': flag, ptc: flag, headless: flag, sdk: flag,
+    'candidate-cache': path, 'live-registry': flag, ptc: flag, headless: flag, sdk: flag, acp: flag, web: flag,
   },
 })
 const cli = args.cli !== undefined
 assert.ok(cli ? args.cli && !args.profile && !positionals.length : positionals.length <= 1,
   'Choose [--profile] [host-dir] or --cli <host-dir>')
-for (const key of ['live-registry', 'candidate-cache', 'ptc', 'headless', 'sdk']) {
+for (const key of ['live-registry', 'candidate-cache', 'ptc', 'headless', 'sdk', 'acp', 'web']) {
   if (args[key] !== undefined) assert.ok(cli && args[key], '--' + key + ' requires --cli <host-dir>')
 }
 const profile = cli || args.profile
@@ -94,7 +94,8 @@ try {
     }))
   }
   const suite = cli ? 'cli.test.mjs' : profile ? 'profile.test.mjs' : 'host.test.mjs'
-  for (const file of [suite, 'registry-fixture.mjs', 'agent-turn.mjs', ...(cli ? ['cli-probe.mjs', 'cli-provider.mjs', 'sdk-client.mjs'] : [])]) {
+  const clients = cli ? ['cli-probe.mjs', 'cli-provider.mjs', 'web-probe.mjs', 'sdk-client.mjs', 'acp-client.mjs'] : []
+  for (const file of [suite, 'registry-fixture.mjs', 'agent-turn.mjs', ...clients]) {
     copyFileSync(join(root, 'scripts/host', file), join(hostRoot, file))
   }
   const env = {
@@ -108,12 +109,14 @@ try {
   if (args.ptc) env.TEST_PTC = '1'
   if (args.headless) env.TEST_HEADLESS = '1'
   if (args.sdk) env.TEST_SDK = '1'
+  if (args.acp) env.TEST_ACP = '1'
+  if (args.web) env.TEST_WEB = '1'
   if (args['candidate-cache']) env.TEST_CANDIDATE_CACHE = realpathSync(args['candidate-cache'])
   for (const key of ['PATH', 'SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR', 'LANG']) {
     if (process.env[key]) env[key] = process.env[key]
   }
   execFileSync(process.execPath, ['--test', '--test-reporter=spec', join(hostRoot, suite)], {
-    cwd: scratch, stdio: 'inherit', env, timeout: cli ? 240_000 : 90_000,
+    cwd: scratch, stdio: 'inherit', env, timeout: cli ? 360_000 : 90_000,
   })
 } finally {
   rmSync(scratch, { recursive: true, force: true, maxRetries: 3 })

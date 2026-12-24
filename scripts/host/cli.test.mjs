@@ -10,6 +10,7 @@ import { delimiter, dirname, join, sep } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runSdk } from './sdk-client.mjs'
+import { runAcp } from './acp-client.mjs'
 import { createIndex } from './registry-fixture.mjs'
 
 const root = process.cwd()
@@ -155,13 +156,30 @@ test('the real CLI selects the packed layer, dispatches through the booted profi
   assert.equal(existsSync(join(dir, 'node_modules', name, 'package.json')), false)
 })
 
-async function exerciseProfile(dir, profile) {
-  const stateDir = join(root, 'profile state', profile)
+function webPresetList() {
+  const body = (bundle, preset) => {
+    const main = createRequire(manifest).resolve('@deepseek-ai/dsh-' + bundle + '/package.json')
+    return readFileSync(join(dirname(main), 'presets', preset + '.patch.yml'), 'utf8')
+      .replace(/\r\n/g, '\n').split('\n').filter(line => !/^\s*#/.test(line)).join('\n').trim()
+  }
+  const presets = ['standard', 'chat', 'minimal', 'cordis', 'ptc']
+  for (const preset of presets) {
+    assert.equal(body('sdk-preset', preset), body('web-app', preset), 'Web preset differs from SDK: ' + preset)
+  }
+  return presets.filter(preset => preset !== 'ptc' || process.env.TEST_PTC)
+}
+
+async function exerciseProfile(dir, profile, preset) {
+  const sdk = profile === 'sdk' || profile === 'sdk-preset'
+  const acp = profile === 'acp'
+  const web = profile === 'web'
+  const stateDir = join(root, 'profile state', profile, preset ?? 'default')
   assert.equal(existsSync(stateDir), false)
   for (const file of ['cli-provider.mjs', 'agent-turn.mjs', 'registry-fixture.mjs']) {
     copyFileSync(join(import.meta.dirname, file), join(dir, file))
   }
   const patch = join(dir, 'cordis.patch.yml')
+  if (web) copyFileSync(join(import.meta.dirname, 'web-probe.mjs'), join(dir, 'web-probe.mjs'))
   const original = readFileSync(patch)
   try {
     writeFileSync(patch, JSON.stringify([
@@ -169,12 +187,31 @@ async function exerciseProfile(dir, profile) {
       { id: 'agent-default-model', config: { provider: 'fixture', model: 'offline' } },
       ...['session-title-llm', 'session-telemetry-otel', 'llm-deepseek', 'llm-deepseek-account',
         'llm-pi-ai', 'upstream-skills'].map(id => ({ id, disabled: true })),
-      ...(profile === 'sdk' ? ['credentials', 'authorization', 'deepseek-account', 'mcp-manager',
-        'schedule', 'tool-schedule'].map(id => ({ id, disabled: true })) : []),
-      { insert: [{ id: 'e2e-provider', name: './cli-provider.mjs', config: { sdk: profile === 'sdk' } }] },
+      ...[...(web ? [] : ['credentials']), 'authorization', 'deepseek-account', 'hmr',
+        ...(sdk ? ['mcp-manager', 'schedule', 'tool-schedule'] : [])].map(id => ({ id, disabled: true })),
+      ...(acp ? [{ id: 'acp', config: { provider: 'fixture', model: 'offline' } }] : []),
+      ...(web ? [
+        { id: 'web-runtime', config: { openBrowser: false, printUrl: false, surfaceContext: true } },
+        { id: 'credentials', config: { path: join(home, '.credentials.yaml') } },
+        ...['mcp-manager', 'mcp-account', 'schedule', 'client-hmr', 'open-in-app'].map(id => ({ id, disabled: true })),
+      ] : []),
+      ...(preset ? [{ id: 'agent-preset-registry', config: { default: preset } }] : []),
+      ...(preset === 'ptc' ? [{ id: 'ptc-runtime', config: { disableNodeApi: true, timeoutMs: 7500 } }] : []),
+      { insert: [
+        { id: 'e2e-provider', name: './cli-provider.mjs', config: { sdk, acp, web, preset } },
+        ...(web ? [{ id: 'web-probe', name: './web-probe.mjs' }] : []),
+      ] },
     ]))
-    if (profile === 'sdk') {
-      await runSdk(bin, cliEnvironment(), await fromCli('@deepseek-ai/dsh-sdk-protocol'))
+    if (web) {
+      const output = dsh('--profile', 'web', '--no-open', '--host', '127.0.0.1', '--port', '0')
+      assert.ok(output.includes('DSH_WEB_SESSION_PASSED'), 'Web session did not complete')
+      assert.ok(existsSync(join(stateDir, 'npm-safe.db')))
+      console.log('DSH Web verified HTTP authentication requirement and SessionController turn')
+      return
+    }
+    if (sdk || acp) {
+      if (sdk) await runSdk(bin, cliEnvironment(), await fromCli('@deepseek-ai/dsh-sdk-protocol'), profile, preset)
+      else await runAcp(bin, cliEnvironment(), await fromCli('@agentclientprotocol/sdk'))
       assert.ok(existsSync(join(stateDir, 'npm-safe.db')))
       return
     }
@@ -208,7 +245,8 @@ async function exerciseProfile(dir, profile) {
 const { PROFILE_TEMPLATES } = await fromCli('@deepseek-ai/dsh-official-bundles')
 const stock = Object.keys(PROFILE_TEMPLATES).filter(p => PROFILE_TEMPLATES[p].bundles.includes('@deepseek-ai/dsh-base'))
 assert.ok(stock.includes('web') && stock.includes('headless'))
-if (process.env.TEST_SDK) assert.ok(stock.includes('sdk'), 'This CLI has no SDK profile')
+if (process.env.TEST_SDK) assert.ok(stock.includes('sdk') && stock.includes('sdk-preset'), 'Both SDK profiles are required')
+if (process.env.TEST_ACP) assert.ok(stock.includes('acp'), 'This CLI has no ACP profile')
 for (const profile of stock) test('stock profile loads the bundle and restores its original configuration: ' + profile, async () => {
   const baseline = dsh('--profile', profile, '--dump-config')
   for (const id of ['dsh-tools', 'dsh-working-directory', 'dsh-jobs-local']) {
@@ -220,8 +258,11 @@ for (const profile of stock) test('stock profile loads the bundle and restores i
   assert.ok(loaded.includes(name))
   assert.ok(loaded.includes('@deepseek-ai/dsh-tools'))
   assert.equal(read(join(dir, 'package.json')).dsh.profile.bundles.filter(id => id === name).length, 1)
-  if ((profile === 'headless' && process.env.TEST_HEADLESS) || (profile === 'sdk' && process.env.TEST_SDK)) {
-    await exerciseProfile(dir, profile)
+  if ((profile === 'web' && process.env.TEST_WEB) ||
+    (profile === 'headless' && process.env.TEST_HEADLESS) || (profile === 'acp' && process.env.TEST_ACP) ||
+    ((profile === 'sdk' || profile === 'sdk-preset') && process.env.TEST_SDK)) {
+    const presets = profile === 'sdk-preset' ? webPresetList() : [undefined]
+    for (const preset of presets) await exerciseProfile(dir, profile, preset)
   }
   dsh('plugin', '--profile', profile, 'remove', name)
   assert.ok(dsh('--profile', profile, '--dump-config') === baseline, profile + ' must recover its original configuration')

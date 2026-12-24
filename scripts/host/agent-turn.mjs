@@ -7,7 +7,10 @@ export function scriptedAdapter(LlmAdapter, calls, requests, answer = 'Inspectio
       options.signal?.throwIfAborted()
       const step = requests.push({ tools: options.tools, messages: options.messages }) - 1
       const call = calls[step]
-      const block = call ? { type: 'tool-call', ...call } : { type: 'text', text: answer }
+      if (call) assert.ok(options.tools?.some(tool => tool.name === call.name), 'Undeclared DSH tool ' + call.name)
+      const block = call ? { type: 'tool-call', ...call } : {
+        type: 'text', text: typeof answer === 'function' ? await answer(options) : answer,
+      }
       yield { type: 'block-start', index: 0, blockType: block.type }
       if (call) {
         yield { type: 'tool-call-delta', index: 0, id: call.id, name: call.name, argumentsDelta: call.arguments }

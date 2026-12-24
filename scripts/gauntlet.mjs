@@ -13,7 +13,8 @@ const hosts = { type: 'string', multiple: true, default: [] }
 const { values: args } = parseArgs({
   options: {
     rounds: { type: 'string', default: '1' }, host: hosts, 'profile-host': hosts, cli: path,
-    'candidate-cache': path, 'live-registry': { type: 'boolean' }, out: path, help: { type: 'boolean' },
+    'candidate-cache': path, 'trial-core': path, 'live-registry': { type: 'boolean' },
+    web: { type: 'boolean' }, out: path, help: { type: 'boolean' },
   },
 })
 if (args.help) {
@@ -21,8 +22,10 @@ if (args.help) {
     'pnpm run gauntlet [--rounds N] [--out DIR]',
     '  --host DIR           also exercise this installed testkit + peers (repeatable)',
     '  --profile-host DIR   also exercise this installed profile manager (repeatable)',
-    '  --cli DIR            add CLI, stock profiles, headless, SDK and read-only run_code',
+    '  --cli DIR            add CLI, stock profiles, ACP, headless, SDKs and read-only run_code',
+    '  --web                serve an authenticated Web session on loopback only (requires --cli)',
     '  --candidate-cache D  use a prepared offline cache for a full single-pack install (requires --cli)',
+    '  --trial-core FILE    also stage and install a separate private scanner trial (requires --candidate-cache)',
     '  --live-registry      explicitly fetch is-number@7.0.0 in the CLI (requires --cli)',
     'All host paths must contain node_modules. No host is downloaded or installed.',
   ].join('\n'))
@@ -31,7 +34,10 @@ if (args.help) {
 const rounds = Number(args.rounds)
 assert.ok(/^[1-9]\d*$/.test(args.rounds) && Number.isSafeInteger(rounds), '--rounds must be a positive integer')
 assert.ok(!args['live-registry'] || args.cli, '--live-registry requires --cli')
+assert.ok(!args.web || args.cli, '--web requires --cli')
 assert.ok(args['candidate-cache'] === undefined || (args.cli && args['candidate-cache']), '--candidate-cache requires --cli and a cache path')
+const trialPath = args['trial-core']
+assert.ok(trialPath === undefined || (trialPath && args['candidate-cache']), '--trial-core requires --cli and --candidate-cache')
 assert.ok(args.cli !== '' && args.out !== '' && [...args.host, ...args['profile-host']].every(Boolean), 'Expected a directory')
 assert.match(process.env.npm_execpath ?? '', /pnpm\.(?:c?js|mjs)$/i, 'Use pnpm run gauntlet')
 const manifest = file => JSON.parse(readFileSync(join(root, file), 'utf8'))
@@ -42,7 +48,7 @@ const env = { ...process.env, NO_COLOR: '1', NPM_SAFE_NO_UPDATE_CHECK: '1' }
 delete env.FORCE_COLOR
 const scratch = mkdtempSync(join(tmpdir(), 'npm-safe-gauntlet-'))
 const artifacts = join(scratch, 'staged')
-const options = ['--verify-packs', artifacts]
+const trials = join(scratch, 'trial')
 const sessions = [
   ['host', []],
   ['profile', ['--profile']],
@@ -50,10 +56,12 @@ const sessions = [
   ...args['profile-host'].map(dir => ['profile', ['--profile', resolve(dir)]]),
 ]
 if (args.cli) {
-  const cli = ['--cli', resolve(args.cli), '--ptc', '--headless', '--sdk']
+  const cli = ['--cli', resolve(args.cli), '--ptc', '--headless', '--sdk', '--acp']
   if (args['candidate-cache']) cli.push('--candidate-cache', resolve(args['candidate-cache']))
   if (args['live-registry']) cli.push('--live-registry')
+  if (args.web) cli.push('--web')
   sessions.push(['cli', cli])
+  if (trialPath) sessions.push(['cli-trial', [...cli, '--trial-core', resolve(trialPath)]])
 }
 
 function run(stage, argv, round) {
@@ -75,8 +83,28 @@ function run(stage, argv, round) {
     record.pass = suites.reduce((count, match) => count + Number(match[1]), 0)
   }
   if (round) {
-    record.dsh = result.stdout.match(/^DSH (\S+), plugin/m)?.[1]
+    const versions = result.stdout.match(/^DSH (\S+), plugin (\S+), shared scanner (\S+)/m)
+    record.dsh = versions?.[1]
+    record.plugin = versions?.[2]
+    record.scanner = versions?.[3]
     assert.ok(record.dsh, 'No DSH release identified')
+  }
+  if (stage === 'cli' || stage === 'cli-trial') {
+    const output = result.stdout
+    assert.match(output, /^DSH headless JSON verified/m)
+    assert.match(output, /^DSH ACP v1 verified/m)
+    if (args.web) assert.match(output, /^DSH Web verified HTTP authentication requirement and SessionController turn/m)
+    assert.match(output, /^DSH run_code returned structured scan evidence/m)
+    record.rpc = Object.fromEntries([...output.matchAll(/^DSH (sdk[\w-]*) JSON-RPC verified (\d+) calls and (\d+) approvals/gm)]
+      .map(([, id, calls, approvals]) => [id, { calls: Number(calls), approvals: Number(approvals) }]))
+    assert.equal(Object.keys(record.rpc).length, 6, 'Expected SDK and five presets')
+    record.structuralControl = output.match(/^DSH_STRUCTURAL_CONTROL (absent|filler-log 2)/m)?.[1]
+    assert.ok(record.structuralControl, 'Missing scanner comparison')
+    if (args['live-registry']) {
+      const match = output.match(/^LIVE_PACKAGE is-number@7\.0\.0 complete verified (\d+) files/m)
+      assert.ok(Number(match?.[1]) > 0, 'No verified registry sample')
+      record.registrySample = { release: 'is-number@7.0.0', status: 'complete', integrityVerified: true, filesScanned: Number(match[1]) }
+    }
   }
   if (round || argv[0] === '--test') {
     for (const field of ['pass', 'fail', 'skipped', 'cancelled']) {
@@ -93,35 +121,56 @@ function run(stage, argv, round) {
   stages.push(record)
 }
 
+function verifiedArchives(dir, count) {
+  const files = {}
+  const sums = readFileSync(join(dir, 'SHA512SUMS'), 'utf8').trim().split(/\r?\n/)
+  for (const line of sums) {
+    const match = /^([a-f0-9]{128})  (npm-safe-[\w.-]+\.tgz)$/.exec(line)
+    assert.ok(match, 'Malformed SHA512SUMS entry')
+    const [, digest, file] = match
+    assert.equal(createHash('sha512').update(readFileSync(join(dir, file))).digest('hex'), digest)
+    files[file] = digest
+  }
+  assert.equal(Object.keys(files).length, count)
+  return files
+}
+
 try {
   run('pin, build, types and unit tests', ['scripts/use-core-tarball.mjs', '--verify'])
   run('archive guardrails', ['--test', 'scripts/core-archive.test.mjs'])
   run('facade', ['scripts/smoke-facade.mjs'])
   run('pack', ['scripts/pack-adapters.mjs', artifacts])
+  if (trialPath) run('pack private trial', ['scripts/pack-adapters.mjs', '--trial-core', resolve(trialPath), trials])
   for (let round = 1; round <= rounds; round++) {
-    for (const [stage, args] of sessions) run(stage, ['scripts/test-packed.mjs', ...args, ...options], round)
+    for (const [stage, flags] of sessions) {
+      const dir = stage === 'cli-trial' ? trials : artifacts
+      run(stage, ['scripts/test-packed.mjs', ...flags, '--verify-packs', dir], round)
+    }
   }
 
-  const files = {}
-  const sums = readFileSync(join(artifacts, 'SHA512SUMS'), 'utf8').trim().split(/\r?\n/)
-  for (const line of sums) {
-    const match = /^([a-f0-9]{128})  (npm-safe-[\w.-]+\.tgz)$/.exec(line)
-    assert.ok(match, 'Malformed SHA512SUMS entry')
-    const [, digest, file] = match
-    assert.equal(createHash('sha512').update(readFileSync(join(artifacts, file))).digest('hex'), digest)
-    files[file] = digest
-  }
-  assert.equal(Object.keys(files).length, 3)
+  const files = verifiedArchives(artifacts, 3)
+  const trial = trialPath ? {
+    scanner: JSON.parse(readFileSync(join(trials, 'trial-core.json'), 'utf8')),
+    sha512: verifiedArchives(trials, 1),
+  } : null
   const report = {
     completedAt: new Date().toISOString(), platform: process.platform, arch: process.arch, node: process.version,
-    version, scanner: manifest('vendor/core-release.json'), rounds, stages, sha512: files,
+    version, scanner: manifest('vendor/core-release.json'), rounds, stages, sha512: files, trial,
     cli: args.cli ? {
       install: args['candidate-cache'] ? 'single-pack-offline-existing-native-binding' : 'paired-packs-linked-scanner',
-      headless: true, sdk: true, ptc: true, liveRegistry: !!args['live-registry'], provider: 'scripted',
+      headless: true, sdk: true, sdkPreset: true, acp: true, ptc: true,
+      web: args.web ? 'loopback-http-auth-and-session-controller' : 'configuration-only',
+      liveRegistry: !!args['live-registry'], provider: 'scripted',
     } : null,
   }
   mkdirSync(out, { recursive: true })
   for (const file of [...Object.keys(files), 'SHA512SUMS']) copyFileSync(join(artifacts, file), join(out, file))
+  if (trial) {
+    mkdirSync(join(out, 'trial'), { recursive: true })
+    for (const file of [...Object.keys(trial.sha512), 'SHA512SUMS', 'trial-core.json']) {
+      copyFileSync(join(trials, file), join(out, 'trial', file))
+    }
+  }
   writeFileSync(join(out, 'gauntlet-report.json'), JSON.stringify(report, null, 2) + '\n')
   console.log('\nPassed ' + stages.length + ' stages. Verified packages and report in ' + out)
 } finally {
