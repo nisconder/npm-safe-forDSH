@@ -1,5 +1,9 @@
-import { NpmSafeEngine } from '@npm-safe/core-dsh'
-import type { CiReport, RuleDescriptor, ScanFinding, SecurityLevel, Severity } from '@npm-safe/core-dsh'
+import { NpmSafeEngine, SourceReviewBudget } from '@npm-safe/core-dsh'
+import type { SecurityLevel, Severity } from '@npm-safe/core-dsh'
+import {
+  checkOutput, clip, formatBatch, formatCiReport, formatEvidence, formatFinding,
+  formatList, formatRules, formatSearch, MAX_ERROR, MAX_LABEL, MAX_NAME,
+} from './evidence.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -16,17 +20,6 @@ declare module '@deepseek-ai/dsh-jobs/view' {
 export const name = 'tool-npm-safe'
 export const inject = ['tools', 'jobs', 'workingDirectory']
 
-const MAX_FINDINGS = 10
-const MAX_BATCH_FINDINGS = 3
-const MAX_SNIPPET = 160
-const MAX_MESSAGE = 300
-const MAX_RECOMMENDATION = 300
-const MAX_PATH = 200
-const MAX_LABEL = 100
-const MAX_ERROR = 300
-const MAX_NAME = 214
-const MAX_VERSION = 100
-const MAX_CI_REPORT = 20_000
 const MAX_BATCH_SIZE = 50
 const MAX_CONCURRENCY = 10
 const MAX_SEARCH_RESULTS = 50
@@ -47,193 +40,16 @@ const MUTATING_TOOLS = new Set([
   'watch_remove',
 ])
 
-const SEVERITY_RANK: Record<string, number> = {
-  low: 0,
-  medium: 1,
-  high: 2,
-  critical: 3,
-}
+const LOCAL_FIRST = {
+  type: 'boolean',
+  description: 'Inspect the tarball and local advisory index without model calls. Implies deep. Registry access is still required.',
+} as const
 
-interface FindingLike {
-  readonly ruleId: string
-  readonly ruleName: string
-  readonly severity: string
-  readonly category: string
-  readonly message: string
-  readonly filePath?: string
-  readonly lineNumber?: number
-  readonly codeSnippet?: string
-  readonly recommendation?: string
-}
-
-type OutputSeverity = 'low' | 'medium' | 'high' | 'critical'
-type OutputCategory =
-  | 'install-script'
-  | 'code-obfuscation'
-  | 'binary-download'
-  | 'sensitive-exposure'
-  | 'typosquatting'
-  | 'suspicious-dependency'
-  | 'homograph-attack'
-  | 'registry-mismatch'
-  | 'known-malicious'
-  | 'informational'
-
-function rankedFindings<T extends FindingLike>(findings: readonly T[]): T[] {
-  return [...findings].sort(
-    (a, b) => (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0),
-  )
-}
-
-interface SecurityLike {
-  readonly staticScan: { readonly findings: readonly ScanFinding[] } | null
-  readonly llmScan?: {
-    readonly enabled: boolean
-    readonly findings?: readonly ScanFinding[]
-  }
-  readonly sourceReview?: { readonly findings: readonly ScanFinding[] }
-}
-
-// Source review can be enabled by a saved engine setting; keep its evidence in
-// the same ranked output instead of dropping it between the engine and the model.
-function collectFindings(security: SecurityLike): ScanFinding[] {
-  return [
-    ...(security.staticScan?.findings ?? []),
-    ...(security.llmScan?.enabled ? security.llmScan.findings ?? [] : []),
-    ...(security.sourceReview?.findings ?? []),
-  ]
-}
-
-// Scan results echo package-controlled text (names, versions, descriptions,
-// registry URLs, archive paths, LLM output); every rendered field must be
-// bounded or a single package can exhaust the model's context window.
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}...` : text
-}
-
-function clipSnippet(text: string): string {
-  return clip(text, MAX_SNIPPET)
-}
-
-function formatFinding(finding: FindingLike): string {
-  const filePath = finding.filePath ? clip(finding.filePath, MAX_PATH) : undefined
-  const location = filePath
-    ? ` (${filePath}${finding.lineNumber ? `:${finding.lineNumber}` : ''})`
-    : finding.lineNumber
-      ? ` (line ${finding.lineNumber})`
-      : ''
-  return `- [${finding.severity}/${finding.category}] ${clip(finding.ruleName, MAX_LABEL)}: ` +
-    `${clip(finding.message, MAX_MESSAGE)}${location}`
-}
-
-function toOutputFinding(finding: ScanFinding) {
-  return {
-    ruleId: clip(finding.ruleId, MAX_LABEL),
-    ruleName: clip(finding.ruleName, MAX_LABEL),
-    severity: finding.severity as OutputSeverity,
-    category: finding.category as OutputCategory,
-    message: clip(finding.message, MAX_MESSAGE),
-    ...(finding.filePath ? { filePath: clip(finding.filePath, MAX_PATH) } : {}),
-    ...(finding.lineNumber ? { lineNumber: finding.lineNumber } : {}),
-    ...(finding.codeSnippet ? { codeSnippet: clipSnippet(finding.codeSnippet) } : {}),
-    ...(finding.recommendation
-      ? { recommendation: clip(finding.recommendation, MAX_RECOMMENDATION) }
-      : {}),
-  }
-}
-
-function formatBatch(
-  results: ReadonlyArray<{
-    readonly name: string
-    readonly ok: boolean
-    readonly error?: string
-    readonly result?: {
-      readonly exists: boolean
-      readonly security: {
-        readonly overallLevel: string
-        readonly overallScore: number
-        readonly staticScan: { readonly findings: readonly ScanFinding[] } | null
-        readonly llmScan?: {
-          readonly enabled: boolean
-          readonly findings?: readonly ScanFinding[]
-        }
-        readonly sourceReview?: { readonly findings: readonly ScanFinding[] }
-      }
-    }
-  }>,
-): string {
-  return results
-    .map((r) => {
-      if (!(r.ok && r.result)) {
-        return `${clip(r.name, MAX_NAME)}: ERROR ${clip(r.error ?? 'unknown error', MAX_ERROR)}`
-      }
-      const findings = collectFindings(r.result.security)
-      const shown = rankedFindings(findings).slice(0, MAX_BATCH_FINDINGS)
-      const lines = [
-        `${clip(r.name, MAX_NAME)}: ${r.result.security.overallLevel} ` +
-          `(${r.result.security.overallScore}/100, ${findings.length} findings)`,
-        ...shown.map((finding) => `  ${formatFinding(finding)}`),
-      ]
-      if (findings.length > shown.length) {
-        lines.push(`  (+${findings.length - shown.length} more)`)
-      }
-      return lines.join('\n')
-    })
-    .join('\n')
-}
-
-function formatRules(rules: readonly RuleDescriptor[]): string {
-  return rules
-    .map((r) => `${r.id} [${r.enabled ? 'enabled' : 'disabled'}] ${r.severity}: ${r.name}`)
-    .join('\n')
-}
-
-function formatCiReport(report: CiReport): string {
-  const parts = [
-    `dir: ${clip(report.dir, MAX_PATH)}`,
-    `dependencies: ${report.dependencyCount}`,
-    `fail level: ${report.failLevel}`,
-    `failed: ${report.failed}`,
-  ]
-  for (const [level, count] of Object.entries(report.summary)) {
-    parts.push(`${level}: ${count}`)
-  }
-  const failedPackages = report.packages.filter((pkg) => pkg.failed || pkg.error)
-  if (failedPackages.length > 0) {
-    parts.push('failed packages:')
-    const omittedNotice = (count: number) =>
-      `(+${count} failed packages not shown; report output limit reached)`
-    let outputLength = parts.join('\n').length
-    let shownPackages = 0
-    for (const pkg of failedPackages) {
-      const findings = pkg.findings ?? []
-      const shown = rankedFindings(findings).slice(0, MAX_BATCH_FINDINGS)
-      const packageLines = [
-        `- ${clip(pkg.name, MAX_NAME)}@${clip(pkg.version, MAX_VERSION)}: ${pkg.level} ` +
-          `(${pkg.score}/100, ${pkg.findingCount} findings)` +
-          (pkg.deepScanStatus ? `; deep scan ${pkg.deepScanStatus}` : '') +
-          (pkg.error ? `; ${clip(pkg.error, MAX_ERROR)}` : ''),
-      ]
-      for (const finding of shown) {
-        packageLines.push(`  ${formatFinding(finding)}`)
-      }
-      if (findings.length > shown.length) {
-        packageLines.push(`  (+${findings.length - shown.length} more)`)
-      }
-      const packageText = packageLines.join('\n')
-      const remaining = failedPackages.length - shownPackages - 1
-      // Reserve the omission notice while keeping each package's evidence whole.
-      const noticeLength = remaining > 0 ? omittedNotice(remaining).length + 1 : 0
-      if (outputLength + packageText.length + 1 + noticeLength > MAX_CI_REPORT) break
-      parts.push(packageText)
-      outputLength += packageText.length + 1
-      shownPackages++
-    }
-    if (shownPackages < failedPackages.length) {
-      parts.push(omittedNotice(failedPackages.length - shownPackages))
-    }
-  }
-  return parts.join('\n')
+function scanMode(args: { deep?: boolean; localFirst?: boolean }) {
+  // One zero-call budget covers every worker and supplement, even with saved source review enabled.
+  return args.localFirst
+    ? { deep: true, localFirst: true, reviewBudget: new SourceReviewBudget({ maxCalls: 0 }) }
+    : { deep: args.deep ?? false }
 }
 
 export function apply(ctx: Context) {
@@ -271,6 +87,7 @@ export function apply(ctx: Context) {
       version: { type: 'string', description: 'Exact version, dist-tag or semver range (defaults to latest)' },
       forceRefresh: { type: 'boolean', description: 'Ignore cache and re-fetch' },
       deep: { type: 'boolean', description: 'Download and inspect the published tarball' },
+      localFirst: LOCAL_FIRST,
     },
     output: {
       schema: {
@@ -278,6 +95,7 @@ export function apply(ctx: Context) {
         additionalProperties: false,
         properties: {
           package: { type: 'string', required: true },
+          exists: { type: 'boolean', required: true },
           version: { type: 'string', required: true },
           level: {
             type: 'string',
@@ -290,7 +108,19 @@ export function apply(ctx: Context) {
             type: 'string',
             enum: ['complete', 'partial', 'failed'],
           },
+          deepScanReason: { type: 'string' },
           filesScanned: { type: 'integer' },
+          reviewRoute: { type: 'string' },
+          advisoryStatus: { type: 'string', enum: ['matched', 'no-match', 'unavailable', 'not-applicable'] },
+          advisoryCount: { type: 'integer' },
+          advisoryIds: { type: 'array', items: { type: 'string' } },
+          advisoryScope: { type: 'string', enum: ['exact-version', 'all-versions'] },
+          startupReviewCount: { type: 'integer' },
+          startupReviewReasons: { type: 'array', items: { type: 'string' } },
+          deferredRuntimePaths: { type: 'integer' },
+          sourceReviewStatus: { type: 'string', enum: ['complete', 'skipped', 'failed'] },
+          sourceVerdict: { type: 'string', enum: ['malicious', 'benign', 'unknown'] },
+          sourceReviewCalls: { type: 'integer' },
           integrityVerified: { type: 'boolean' },
           findings: {
             type: 'array',
@@ -339,11 +169,11 @@ export function apply(ctx: Context) {
       render: (_args, value) => {
         const findings = value.findings ?? []
         const lines = [
-          `${value.package}@${value.version}: ${value.level} ` +
+          `${value.package}${value.version ? '@' + value.version : ''}: ${value.level} ` +
             `(${value.score}/100, ${value.findingCount} findings)` +
             (value.deepScanStatus
               ? `; deep scan ${value.deepScanStatus}, ${value.filesScanned ?? 0} files, integrity ${value.integrityVerified ? 'verified' : 'unverified'}`
-              : ''),
+              : '') + formatEvidence(value),
         ]
         for (const finding of findings) {
           lines.push(formatFinding(finding))
@@ -361,28 +191,10 @@ export function apply(ctx: Context) {
       const result = await engine.checkPackage(args.name, {
         version: args.version,
         forceRefresh: args.forceRefresh ?? false,
-        deep: args.deep ?? false,
+        ...scanMode(args),
         signal: exec.signal,
       })
-      const contentScan = result.security.staticScan?.contentScan
-      const findings = collectFindings(result.security)
-      const shown = rankedFindings(findings).slice(0, MAX_FINDINGS)
-      return {
-        package: clip(result.packageName, MAX_NAME),
-        version: clip(result.latestVersion, MAX_VERSION),
-        level: result.security.overallLevel,
-        score: result.security.overallScore,
-        findingCount: findings.length,
-        ...(contentScan
-          ? {
-              deepScanStatus: contentScan.status,
-              filesScanned: contentScan.filesScanned,
-              integrityVerified: contentScan.integrityVerified,
-            }
-          : {}),
-        findings: shown.map(toOutputFinding),
-        findingsTruncated: findings.length > shown.length,
-      }
+      return checkOutput(result)
     },
   }))
 
@@ -402,6 +214,7 @@ export function apply(ctx: Context) {
         description: `Max concurrent registry requests (1–${MAX_CONCURRENCY})`,
       },
       deep: { type: 'boolean', description: 'Download and inspect every published tarball' },
+      localFirst: LOCAL_FIRST,
     },
     output: {
       schema: { type: 'string' },
@@ -419,7 +232,7 @@ export function apply(ctx: Context) {
         : Math.max(1, Math.min(MAX_CONCURRENCY, Math.floor(args.concurrency)))
       const results = await engine.checkPackages(args.names, {
         concurrency,
-        deep: args.deep ?? false,
+        ...scanMode(args),
         signal: exec.signal,
       })
       return formatBatch(results)
@@ -446,12 +259,7 @@ export function apply(ctx: Context) {
         size,
         signal: exec.signal,
       })
-      return rows
-        .map((r) =>
-          `${clip(r.package.name, MAX_NAME)}@${clip(r.package.version, MAX_VERSION)}: ` +
-          `${clip(r.package.description ?? '', MAX_MESSAGE)}`,
-        )
-        .join('\n')
+      return formatSearch(rows)
     },
   }))
 
@@ -503,7 +311,7 @@ export function apply(ctx: Context) {
     },
     async execute() {
       const list = await engine.getWatchlist()
-      return list.length > 0 ? list.map((n) => clip(n, MAX_NAME)).join('\n') : '(empty)'
+      return list.length > 0 ? formatList(list.map(n => clip(n, MAX_NAME))) : '(empty)'
     },
   }))
 
@@ -631,21 +439,26 @@ export function apply(ctx: Context) {
       lockfile: { type: 'boolean', description: 'Scan every lockfile dependency' },
       prod: { type: 'boolean', description: 'Skip devDependencies' },
       deep: { type: 'boolean', description: 'Download and inspect every published tarball' },
+      localFirst: LOCAL_FIRST,
     },
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args, exec) {
-      const dir = exec.agent
-        ? await ctx.workingDirectory.ensure(exec.agent, exec.signal)
-        : undefined
+      exec.signal.throwIfAborted()
+      if (exec.host || (exec.agent && ctx.workingDirectory.host?.(exec.agent.session))) {
+        throw new Error('ci_scan requires a local DSH workspace')
+      }
+      const dir = exec.agent ? await ctx.workingDirectory.ensure(exec.agent, exec.signal) : undefined
+      exec.signal.throwIfAborted()
+      if (exec.agent && !dir?.trim()) throw new Error('DSH did not supply a working directory')
       const report = await engine.ciScan({
         ...(dir ? { dir } : {}),
         failLevel: (args.failLevel ?? 'dangerous') as SecurityLevel,
         lockfile: args.lockfile ?? false,
         prod: args.prod ?? false,
-        deep: args.deep ?? false,
+        ...scanMode(args),
         signal: exec.signal,
       })
       return formatCiReport(report)

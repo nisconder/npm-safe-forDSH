@@ -214,6 +214,64 @@ test('CI reads the Agent directory, selects production transitives and blocks in
   assert.match(all, /fixture-corrupt@1\.0\.0/)
 })
 
+test('local-first keeps advisory identity for a withdrawn version and blocks CI even at unknown', async () => {
+  const name = 'fixture-retired'
+  const args = { name, version: '1.0.0', localFirst: true }
+  const result = await invoke('check_package', args)
+  assert.equal(result.isError, false, result.error?.message)
+  assert.equal(result.value.exists, false)
+  assert.equal(result.value.version, '1.0.0')
+  assert.equal(result.value.level, 'dangerous')
+  assert.equal(result.value.reviewRoute, 'advisory')
+  assert.equal(result.value.advisoryStatus, 'matched')
+  assert.deepEqual(result.value.advisoryIds, ['MAL-2099-1234'])
+  assert.match(result.content[0].text, /release unavailable/)
+  assert.match(result.content[0].text, /MAL-2099-1234/)
+  const path = join(project, 'package.json')
+  const saved = readFileSync(path)
+  try {
+    writeFileSync(path, JSON.stringify({ dependencies: { [name]: '1.0.0' } }))
+    const report = await success('ci_scan', { localFirst: true, failLevel: 'unknown' })
+    assert.match(report, /failed: true/)
+    assert.match(report, /fixture-retired@1\.0\.0: dangerous/)
+    assert.match(report, /MAL-2099-1234/)
+  } finally {
+    writeFileSync(path, saved)
+  }
+  const latest = await success('check_package', { name, localFirst: true })
+  assert.equal(latest.exists, true)
+  assert.equal(latest.version, '2.0.0')
+  assert.equal(latest.advisoryStatus, 'no-match')
+  assert.equal(latest.integrityVerified, true)
+})
+
+test('CI refuses a remote selection before reading the local project on hosts with remote workspaces', async t => {
+  if (!ctx.workingDirectory.host) return t.skip('This DSH release only supports a local working directory')
+  const start = registry.requests.length
+  agent.session.append('workspace-root/change', { cwd: project, host: { id: 'test-remote', cwd: '/remote' } })
+  try {
+    assert.equal(ctx.workingDirectory.host(agent.session)?.id, 'test-remote')
+    const report = await invoke('ci_scan', { lockfile: true })
+    assert.equal(report.isError, true)
+    assert.match(report.error.message, /local DSH workspace|remote|execution host/i)
+    assert.equal(registry.requests.length, start)
+  } finally {
+    agent.session.append('workspace-root/change', { cwd: project })
+  }
+  assert.equal(ctx.workingDirectory.host(agent.session), undefined)
+})
+
+test('local-first reports startup gaps separately from byte coverage and carries batch failures', async () => {
+  const gap = await success('check_package', { name: 'fixture-gap', localFirst: true })
+  assert.equal(gap.deepScanStatus, 'complete')
+  assert.ok(gap.startupReviewCount > 0)
+  assert.ok(gap.startupReviewReasons.includes('missing-entry'))
+  const batch = await success('check_packages', { names: ['fixture-gap', 'fixture-corrupt'], localFirst: true })
+  assert.match(batch, /missing-entry/)
+  assert.match(batch, /deep failed/)
+  assert.match(batch, /advisories no-match/)
+})
+
 test('approved configuration updates persist across plugin unload and reload', async () => {
   const ruleId = 'install-script'
   await success('settings_set', { key: 'locale', value: 'zh' })

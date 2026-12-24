@@ -14,6 +14,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "lib/evidence.js",
     "lib/index.js",
     "lib/types/**/*.d.ts",
     "cordis.patch.yml"

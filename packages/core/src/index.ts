@@ -109,7 +109,7 @@ export function summarizeCheck(result: CheckResult) {
     ...(sourceReview && {
       sourceReviewStatus: sourceReview.status,
       sourceVerdict: sourceReview.verdict,
-      sourceReviewCalls: sourceReview.calls,
+      ...(sourceReview.calls !== undefined && { sourceReviewCalls: sourceReview.calls }),
     }),
   } satisfies PackageResult
 }

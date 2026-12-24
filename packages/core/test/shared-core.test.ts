@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   NpmSafeEngine as SharedNpmSafeEngine,
+  SourceReviewBudget,
   SecurityLevel,
   Severity,
   FindingCategory,
@@ -25,6 +26,7 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
       rateLimitBurst: 100,
       rulesConfigPath: join(dir, 'rules.json'),
       llmConfigPath: join(dir, 'llm.json'),
+      malwareIndexPath: join(dir, 'missing-index.sqlite'),
       rulesDir: join(dir, 'rules'),
     })
     await writeFile(join(dir, 'package.json'), JSON.stringify({
@@ -159,7 +161,8 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === manifest.dist.tarball) return new Response(new Uint8Array(tarball))
       if (url === 'https://registry.npmjs.org/a') return Response.json({
-        ...packument, versions: { '1.0.0': { ...manifest, dist: { ...manifest.dist, integrity } } },
+        ...packument, 'dist-tags': { latest: '1.0.0' },
+        versions: { '1.0.0': { ...manifest, dist: { ...manifest.dist, integrity } } },
       })
       expect(url).toBe('https://model.example.test/v1/chat/completions')
       const body = JSON.parse(String(init?.body))
@@ -173,6 +176,19 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
     const result = await engine.checkPackage('a', { version: '1.0.0', deep: true })
     expect(budgets).toEqual([65536])
     expect(result.security.sourceReview).toMatchObject({ status: 'complete', verdict: 'benign', calls: 1 })
+    // Saved source review remains enabled, but DSH local-first requests own a zero-call budget.
+    const reviewBudget = new SourceReviewBudget({ maxCalls: 0 })
+    const local = { localFirst: true, reviewBudget }
+    const single = await engine.checkPackage('a', local)
+    const batch = await engine.checkPackages(['a'], local)
+    const ci = await engine.ciScan({ dir, ...local })
+    expect(single.security.staticScan?.contentScan?.status).toBe('complete')
+    expect(single.security.sourceReview).toMatchObject({ status: 'skipped', calls: 0, budgetExhausted: true })
+    expect(single.security.malwareAdvisories?.status).toBe('unavailable')
+    expect(batch[0].result?.security.staticScan?.contentScan?.status).toBe('complete')
+    expect(ci.packages[0].deepScanStatus).toBe('complete')
+    expect(reviewBudget.usedCalls).toBe(0)
+    expect(budgets).toEqual([65536])
   })
 
   it('deep CI carries a bundled worker finding and its source location through the facade', async () => {

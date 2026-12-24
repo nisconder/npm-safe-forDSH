@@ -2,8 +2,7 @@
  * T12 — Plugin tool-level tests (network-free, engine stubbed).
  *
  * The plugin's `apply()` constructs `new NpmSafeEngine()` internally with no
- * injection seam, so we mock the `@npm-safe/core` module entirely.  No real
- * engine, no better-sqlite3, no network, no DEEPSEEK_API_KEY.
+ * injection seam. Keep the real evidence projection and stub only the engine.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
@@ -103,7 +102,8 @@ const mock = vi.hoisted(() => {
   return { FakeNpmSafeEngine, instances }
 })
 
-vi.mock('@npm-safe/core-dsh', () => ({
+vi.mock('@npm-safe/core-dsh', async importOriginal => ({
+  ...await importOriginal<typeof import('@npm-safe/core-dsh')>(),
   NpmSafeEngine: mock.FakeNpmSafeEngine,
 }))
 
@@ -197,6 +197,7 @@ describe('tool-npm-safe plugin', () => {
     )
     expect(result).toEqual({
       package: 'lodash',
+      exists: true,
       version: '4.17.21',
       level: 'safe',
       score: 90,
@@ -229,6 +230,54 @@ describe('tool-npm-safe plugin', () => {
   it('exposes version selection in the tool schema', () => {
     const tool = capturedTools.find((t) => t.name === 'check_package')
     expect(tool.parameters.properties.version.type).toBe('string')
+  })
+
+  it.each([
+    ['check_package', { name: 'a' }, 'checkPackage'],
+    ['check_packages', { names: ['a', 'b'] }, 'checkPackages'],
+    ['ci_scan', { lockfile: true }, 'ciScan'],
+  ])('%s enables tarball inspection and denies model dispatch in local-first mode', async (name, args, method) => {
+    const tool = capturedTools.find(t => t.name === name)
+    expect(tool.parameters.properties.localFirst.type).toBe('boolean')
+    const signal = new AbortController().signal
+    await tool.execute({ ...args, localFirst: true, deep: false }, { signal })
+    const options = engine[method].mock.calls[0].at(-1)
+    expect(options).toMatchObject({ localFirst: true, deep: true, signal })
+    expect(options.reviewBudget.reserve(1)).toBe(false)
+  })
+
+  it('preserves bounded advisory and startup evidence in the native schema and text', async () => {
+    const tool = capturedTools.find(t => t.name === 'check_package')
+    const result = await engine.checkPackage('a')
+    engine.checkPackage.mockResolvedValueOnce({
+      ...result, security: {
+        ...result.security, overallLevel: 'dangerous', reviewRoute: 'advisory',
+        malwareAdvisories: {
+          status: 'matched', advisories: Array.from({ length: 20 }, (_, i) => 'MAL-2099-' + i),
+          datadog: { scope: 'exact-version' },
+        },
+        staticScan: {
+          findings: [], contentScan: {
+            status: 'partial', integrityVerified: true, filesScanned: 3, reason: 'partial\nforged-row',
+            startupAnalysis: {
+              deferredRuntimePaths: 4, reviews: [{ reason: 'analysis-limit' }, { reason: 'analysis-limit' }],
+            },
+          },
+        },
+      },
+    })
+    const value = await tool.execute({ name: 'a' }, { signal: new AbortController().signal })
+    expect(validateJsonSchemaValue(tool.output.schema, value)).toEqual([])
+    expect(value).toMatchObject({
+      advisoryCount: 20, advisoryScope: 'exact-version', startupReviewCount: 2,
+      startupReviewReasons: ['analysis-limit'], deferredRuntimePaths: 4,
+    })
+    expect(value.advisoryIds).toHaveLength(8)
+    expect(value.deepScanReason).not.toContain('\n')
+    const text = tool.output.render({}, value)[0].text
+    expect(text).toContain('(+12 more)')
+    expect(text).toContain('analysis-limit')
+    expect(text).toContain('deferred paths 4')
   })
 
   it('lists the shared install rules and preserves their findings in DSH structured output', async () => {
@@ -436,6 +485,30 @@ describe('tool-npm-safe plugin', () => {
 
   // (h) package-controlled text must not bypass the output budget
   describe('output text bounds', () => {
+    it('preserves the last verdict in a maximum batch while bounding all evidence', async () => {
+      const names = Array.from({ length: 50 }, (_, i) => 'n'.repeat(210) + i)
+      const result = await engine.checkPackage('a')
+      const finding = result.security.staticScan.findings[0]
+      const details = Array.from({ length: 15 }, () => ({ ...finding, message: 'X'.repeat(300) }))
+      engine.checkPackages.mockResolvedValueOnce(names.map((name, i) => i === 49
+        ? { name, ok: false, error: 'last error\n\u202eend' }
+        : { name, ok: true, result: { ...result, security: { ...result.security, staticScan: { findings: details } } } }))
+      const tool = capturedTools.find(t => t.name === 'check_packages')
+      const output = await tool.execute({ names }, { signal: new AbortController().signal })
+      expect(output.length).toBeLessThanOrEqual(20_000)
+      expect(output).toContain(names[49] + ': ERROR last error')
+      expect(output).not.toContain('\u202e')
+      expect(output).toContain('evidence omitted')
+      for (const name of names) expect(output).toContain(name + ': ')
+    })
+
+    it('shows an honest omission count for long watchlists', async () => {
+      engine.getWatchlist.mockResolvedValueOnce(Array.from({ length: 400 }, (_, i) => 'a'.repeat(200) + i))
+      const output = await capturedTools.find(t => t.name === 'watch_list').execute({})
+      expect(output.length).toBeLessThanOrEqual(20_000)
+      const lines = output.split('\n')
+      expect(Number(lines.at(-1).match(/\d+/)[0]) + lines.length - 1).toBe(400)
+    })
     const hugeText = 'https://example.invalid/' + 'x'.repeat(1_000_000)
     const hugeName = 'n'.repeat(1_000_000)
     const hugeVersion = `9.${'9'.repeat(1_000_000)}`
@@ -732,6 +805,14 @@ describe('tool-npm-safe plugin', () => {
   })
 
   describe('security hardening', () => {
+    it('never falls back to a process directory for remote or empty DSH workspaces', async () => {
+      const tool = capturedTools.find(t => t.name === 'ci_scan')
+      const exec = { agent: { id: 'a', session: {} }, signal: new AbortController().signal }
+      await expect(tool.execute({}, { ...exec, host: { id: 'other' } })).rejects.toThrow('local DSH workspace')
+      workingDirectory.ensure.mockResolvedValueOnce('  ')
+      await expect(tool.execute({}, exec)).rejects.toThrow('working directory')
+      expect(engine.ciScan).not.toHaveBeenCalled()
+    })
     it('registers a tools/pre-execute approval gate for mutating tools', async () => {
       const gate = capturedListeners.find((l) => l.event === 'tools/pre-execute')
       expect(gate).toBeDefined()

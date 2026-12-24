@@ -56,6 +56,7 @@ export function createRegistry() {
   publish('fixture-paper', '2.0.0')
   publish('@example/fixture', '3.0.0')
   publish('fixture-retired', '2.0.0')
+  publish('fixture-gap', '1.0.0', { manifest: { scripts: { postinstall: 'node absent.cjs' } } })
   publish('fixture-corrupt', '1.0.0', { corrupt: true })
   publish('fixture-worker', '1.0.0', {
     manifest: { scripts: { postinstall: 'node setup.cjs' } },
