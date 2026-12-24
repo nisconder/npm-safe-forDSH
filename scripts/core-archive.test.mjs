@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { readEntries } from './core-archive.mjs'
+import { trialCore } from './trial-core.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const release = JSON.parse(readFileSync(join(root, 'vendor/core-release.json'), 'utf8'))
@@ -27,7 +28,8 @@ function headerFor(name, type = '0') {
 
 test('the archive reader rejects non-package paths, duplicate names, links and invalid headers', () => {
   const directory = (...headers) => Buffer.concat([...headers, Buffer.alloc(1024)])
-  for (const name of ['../outside', 'package/../outside', 'package/a\\b', 'package/./a', 'package/C:stream']) {
+  for (const name of ['../outside', 'package/../outside', 'package/a\\b', 'package/./a', 'package/C:stream',
+    'package/NUL', 'package/aux.js', 'package/docs/COM1.txt']) {
     assert.throws(() => readEntries(directory(headerFor(name))), /Unsafe archive/)
   }
   assert.throws(() => readEntries(directory(headerFor('package/A'), headerFor('package/a'))), /Duplicate/)
@@ -37,6 +39,28 @@ test('the archive reader rejects non-package paths, duplicate names, links and i
   assert.throws(() => readEntries(directory(header)), /checksum/)
   assert.throws(() => readEntries(tar.subarray(0, tar.length - 1)), /Truncated/)
   assert.throws(() => readEntries(Buffer.concat([tar, header])), /Invalid end/)
+})
+
+test('an explicit trial has its own identity, excludes CLI files and rejects production dependency drift', async t => {
+  const trial = await trialCore(join(root, archivePath))
+  assert.equal(trial.source.integrity, release.integrity)
+  assert.equal(trial.pkg.private, true)
+  assert.match(trial.pkg.version, /-trial\.r[a-f0-9]{12}$/)
+  for (const key of ['bin', 'scripts', 'publishConfig', 'devDependencies', 'dependencies']) {
+    assert.ok(!Object.hasOwn(trial.pkg, key))
+  }
+  assert.ok(trial.files.has('dist/index.js') && trial.files.has('LICENSE'))
+  assert.ok(![...trial.files.keys()].some(file => /^(dist\/cli\/|scripts\/|skill\/)|\.map$/.test(file)))
+  const copy = Buffer.from(tar)
+  const manifest = readEntries(copy).get('package/package.json')
+  const start = manifest.indexOf('"better-sqlite3"')
+  assert.ok(start >= 0)
+  manifest[start + 1] = 'z'.charCodeAt(0)
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-trial-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))
+  const path = join(dir, 'changed.tgz')
+  writeFileSync(path, gzipSync(copy))
+  await assert.rejects(trialCore(path), /same production dependencies/)
 })
 
 test('verification is read-only even for a different archive of the same release', t => {

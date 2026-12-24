@@ -46,7 +46,8 @@ export function readEntries(archive) {
     const path = directory ? name.replace(/\/$/, '') : name
     const segments = path.split('/')
     if (segments[0] !== 'package' || (!directory && segments.length < 2) ||
-        segments.some(s => !s || s === '.' || s === '..' || /[. ]$|[\\:\x00-\x1f]/.test(s))) {
+        segments.some(s => !s || s === '.' || s === '..' || /[. ]$|[\\:\x00-\x1f]/.test(s) ||
+          /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s))) {
       throw new Error('Unsafe archive entry name: ' + name)
     }
     const folded = path.toLowerCase()

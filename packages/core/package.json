@@ -13,7 +13,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist/index.js",
+    "dist/index.d.ts"
   ],
   "keywords": [
     "npm-security",

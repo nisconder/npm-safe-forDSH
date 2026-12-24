@@ -2,12 +2,13 @@
 // No scripts are run by pnpm. Nothing under a developer's DSH home is read or written.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join, sep } from 'node:path'
 import { test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runSdk } from './sdk-client.mjs'
 import { createIndex } from './registry-fixture.mjs'
 
@@ -18,6 +19,8 @@ assert.equal(realpathSync(homedir()), realpathSync(root), 'Run with pnpm run tes
 assert.equal(realpathSync(join(root, 'host')), realpathSync(import.meta.dirname))
 assert.equal(home, join(root, '.dsh'))
 const read = file => JSON.parse(readFileSync(file, 'utf8'))
+const trialPath = join(root, 'trial-core.json')
+const trial = existsSync(trialPath) ? read(trialPath) : null
 const manifest = realpathSync(join(import.meta.dirname, 'node_modules/@deepseek-ai/dsh/package.json'))
 const cli = read(manifest)
 const bin = join(dirname(manifest), cli.bin.dsh)
@@ -65,12 +68,30 @@ function install(profile) {
     dsh('plugin', '--profile', profile, 'add', './candidate.tgz', '--offline', '--ignore-scripts')
     const plugin = join(dir, 'node_modules', name)
     const facade = join(plugin, 'node_modules/@npm-safe/core-dsh')
-    const core = join(dir, 'node_modules/@npm-safe/core')
+    const core = join(trial ? plugin : dir, 'node_modules/@npm-safe/core')
     const sqlite = join(dir, 'node_modules/better-sqlite3')
     for (const folder of [plugin, facade, core, sqlite]) {
       assert.ok(realpathSync(folder).startsWith(realpathSync(dir) + sep), 'Expected a profile-local install: ' + folder)
     }
-    assert.equal(read(join(core, 'package.json')).version, read(join(scanner, 'package.json')).version)
+    const scannerPkg = read(join(core, 'package.json'))
+    const facadePkg = read(join(facade, 'package.json'))
+    assert.equal(scannerPkg.version, trial?.version ?? read(join(scanner, 'package.json')).version)
+    assert.equal(facadePkg.dependencies['@npm-safe/core'], scannerPkg.version)
+    // The scanner exports an ESM import condition only. Resolve it in the facade's
+    // directory without modifying the package, and without importing any code.
+    const loaded = execFileSync(process.execPath, ['--input-type=module', '--eval',
+      'process.stdout.write(import.meta.resolve("@npm-safe/core"))'], { cwd: facade, encoding: 'utf8' })
+    assert.equal(realpathSync(fileURLToPath(loaded)), realpathSync(join(core, scannerPkg.main)),
+      'The facade must resolve the intended installed core')
+    if (trial) {
+      assert.deepEqual(scannerPkg.npmSafeTrial, trial.source)
+      assert.deepEqual(read(join(plugin, 'package.json')).npmSafeTrial, trial.source)
+      assert.equal(scannerPkg.private, true)
+      for (const [path, hash] of Object.entries(trial.checksums)) {
+        assert.equal(createHash('sha512').update(readFileSync(join(core, path))).digest('hex'), hash, path)
+      }
+      if (profile === 'npm-safe-e2e') console.log('Verified ' + Object.keys(trial.checksums).length + ' installed trial files')
+    }
     assert.equal(read(join(plugin, 'package.json')).private, true)
     assert.equal(read(join(facade, 'package.json')).version, read(join(plugin, 'package.json')).dependencies['@npm-safe/core-dsh'])
     const binding = createRequire(join(scanner, 'package.json')).resolve('better-sqlite3/package.json')

@@ -2,6 +2,7 @@
 // All tests are offline unless --cli <host> --live-registry is explicitly requested.
 import assert from 'node:assert/strict'
 import { archiveNames, packAdapters, packCandidate } from './pack-adapters.mjs'
+import { trialCore } from './trial-core.mjs'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,7 +18,7 @@ const path = { type: 'string' }
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    cli: path, profile: flag, 'verify-packs': path, 'dev-core': path,
+    cli: path, profile: flag, 'verify-packs': path, 'dev-core': path, 'trial-core': path,
     'candidate-cache': path, 'live-registry': flag, ptc: flag, headless: flag, sdk: flag,
   },
 })
@@ -28,6 +29,9 @@ for (const key of ['live-registry', 'candidate-cache', 'ptc', 'headless', 'sdk']
   if (args[key] !== undefined) assert.ok(cli && args[key], '--' + key + ' requires --cli <host-dir>')
 }
 const profile = cli || args.profile
+if (args['trial-core'] !== undefined) {
+  assert.ok(cli && args['candidate-cache'], '--trial-core requires an isolated --cli and --candidate-cache')
+}
 const dev = args['dev-core']
 if (dev !== undefined) {
   assert.ok(dev && !args['candidate-cache'] && !args['verify-packs'],
@@ -49,13 +53,21 @@ function link(directory, name, source = join(directory, 'node_modules', name)) {
 try {
   const pair = packAdapters(scratch, profile ? join(scratch, 'inspect') : modules)
   const { plugin, release } = pair
-  const local = profile && packCandidate(scratch, pair)
+  const trial = await trialCore(args['trial-core'])
+  const local = profile && packCandidate(scratch, pair, trial)
+  if (trial) {
+    console.log('PRIVATE TRIAL: ' + trial.pkg.version + ' (not a release verification)')
+    writeFileSync(join(scratch, 'trial-core.json'), JSON.stringify({
+      source: trial.source, version: trial.pkg.version, checksums: trial.checksums,
+    }))
+  }
   if (args['verify-packs'] !== undefined) {
-    for (const [file, filename] of archiveNames(pair, local)) {
+    const archives = archiveNames(pair, local)
+    for (const [file, filename] of archives) {
       const expected = readFileSync(resolve(args['verify-packs'], filename))
       assert.ok(readFileSync(join(scratch, file)).equals(expected), 'Package changed since staging: ' + filename)
     }
-    console.log('Verified identical bytes for ' + (profile ? 3 : 2) + ' staged archives')
+    console.log('Verified identical bytes for ' + archives.length + ' staged archives')
   }
   link(join(root, 'packages/core'), release.name, dev)
   const scanner = readJson(join(modules, release.name, 'package.json'))
@@ -74,7 +86,8 @@ try {
     if (name.startsWith('@deepseek-ai/dsh')) versions.add(dependencies[name])
   }
   assert.equal(versions.size, 1, 'DSH testkit and peers must belong to a single release')
-  console.log(`DSH ${[...versions][0]}, plugin ${plugin.version}, shared scanner ${scanner.version}`)
+  const installedVersion = args['candidate-cache'] ? local.version : plugin.version
+  console.log(`DSH ${[...versions][0]}, plugin ${installedVersion}, shared scanner ${trial?.pkg.version ?? scanner.version}`)
   if (profile) {
     writeFileSync(join(hostRoot, 'package.json'), JSON.stringify({
       name: 'npm-safe-test-host', private: true, version: [...versions][0], dependencies,
