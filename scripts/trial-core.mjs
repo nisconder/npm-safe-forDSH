@@ -14,14 +14,24 @@ export function isTrialRuntime(file) {
     !file.split('/').some(part => ['.', '..', 'node_modules'].includes(part)))
 }
 
+// The 2.2 SDK publishes the SQLite declarations used by DatabaseManager.getDb().
+// Allow only that reviewed addition while trials still use the 2.1 release pin.
+export function trialDependencies(reference, candidate) {
+  const sqlite = '@types/better-sqlite3'
+  const addsTypes = reference.version === '2.1.0' && candidate.version === '2.2.0' &&
+    !Object.hasOwn(reference.dependencies, sqlite) && candidate.dependencies?.[sqlite] === '7.6.13'
+  const expected = addsTypes ? { ...reference.dependencies, [sqlite]: '7.6.13' } : reference.dependencies
+  assert.deepEqual(candidate.dependencies, expected, 'Trial requires the same production dependencies as the reviewed set')
+  return candidate.dependencies
+}
+
 export async function trialCore(path) {
   if (path === undefined) return
   const pin = JSON.parse(readFileSync(join(vendor, 'core-release.json'), 'utf8'))
   const reference = await readCoreArchive(join(vendor, pin.filename))
   assert.equal(reference.integrity, pin.integrity)
   const { manifest, integrity, entries, bytes } = await readCoreArchive(path)
-  // The offline host may reuse the reviewed production dependencies of the pinned core.
-  assert.deepEqual(manifest.dependencies, reference.manifest.dependencies, 'Trial requires the same production dependencies')
+  const dependencies = trialDependencies(reference.manifest, manifest)
   assert.equal(manifest.license, reference.manifest.license)
   assert.ok(entries.has('package/LICENSE'), 'Include the scanner license')
   const suffix = '-trial.r' + digest(bytes).slice(0, 12)
@@ -32,7 +42,7 @@ export async function trialCore(path) {
     // No bins, installers, source maps, shell integration, test data or personal configuration.
     if (isTrialRuntime(file)) files.set(file, data)
   }
-  const { name, type, license, main, types, exports, engines, dependencies } = reference.manifest
+  const { name, type, license, main, types, exports, engines } = reference.manifest
   const pkg = { name, version: manifest.version + suffix, private: true, type, license,
     main, types, exports, engines, npmSafeTrial: source }
   files.set('package.json', Buffer.from(JSON.stringify(pkg, null, 2) + '\n'))

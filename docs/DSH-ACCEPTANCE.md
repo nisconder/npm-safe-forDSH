@@ -94,8 +94,10 @@ Populate the store and metadata cache from the reviewed dependency graph in
 that staging project. A lockfile-only resolution and a frozen install with
 scripts disabled are separate preparation steps. Restore the original
 environment before running the suite. The gauntlet requests offline installs
-only and fails on a cache miss. A private trial uses the same production
-dependency set.
+only and fails on a cache miss. When trialing the 2.2.0 SDK against a
+2.1.0 pin, also seed the exact `@types/better-sqlite3@7.6.13` dependency
+and its reviewed Node and undici types. Preserve the published core and
+its original dependencies for the return trip.
 
 The verifier checks the installed plugin, embedded facade and scanner files
 against their expected bytes. It checks the facade's actual ESM resolution,
@@ -152,9 +154,11 @@ the trial packer. The original build directory stays untouched. The private
 below. Install the resulting plugin under `trial/` in DSH.
 
 Use only a reviewed `@npm-safe/core` tarball built from trusted source.
-The test executes the scanner. Its dependencies and license must agree with
-the pin, and the archive must include `LICENSE`, `dist/index.js` and
-`dist/index.d.ts`. The trial packer selects runtime and type files, omits
+The test executes the scanner. The license and dependencies must match the
+pin. A 2.2.0 trial over a 2.1.0 pin may add only the exact SQLite declaration
+dependency above. The outer plugin carries the validated dependencies. The
+archive must include `LICENSE`, `dist/index.js` and `dist/index.d.ts`.
+The trial packer selects runtime and type files, omits
 the CLI and source maps, and records the source archive's full SHA-512 in
 `trial/trial-core.json`. The private plugin and scanner share a suffix derived
 from the core archive. The plugin adds `.a<12 hex digits>` derived from the

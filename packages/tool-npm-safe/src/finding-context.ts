@@ -1,4 +1,4 @@
-import type { ScanFinding } from '#npm-safe/facade'
+import type { ScanFinding, StartupPhase } from '#npm-safe/facade'
 
 // Registry errors and settings can include credentials in either userinfo or a signed URL.
 const AUTH_QUERY = /[?&#](?:_?auth(?:orization|[-_.]?token)?|(?:access[-_.]?|refresh[-_.]?|id[-_.]?)?token|api[-_.]?key|key|secret|password|sig(?:nature)?|x-(?:amz|goog)-(?:signature|credential|security-token))=/i
@@ -39,7 +39,7 @@ const CHUNK_ENCODINGS = ['text', 'form', 'json'] as const
 const DEPENDENCY_SHAPES = ['filler-log', 'test-only', 'constant-export'] as const
 const SINKS = ['http', 'dns', 'dynamic-code', 'command', 'script-file'] as const
 const DESTINATIONS = ['external', 'unresolved', 'runtime'] as const
-export const STARTUP_PHASES = ['preinstall', 'install', 'postinstall', 'module', 'bin'] as const
+export const STARTUP_PHASES = ['preinstall', 'install', 'postinstall', 'module', 'bin'] as const satisfies readonly StartupPhase[]
 
 export const contextSchema = {
   type: 'object',

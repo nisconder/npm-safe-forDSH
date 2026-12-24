@@ -64,7 +64,12 @@ export function formatFinding(finding: FindingLike): string {
     `${clip(finding.message, MAX_MESSAGE)}${location}${formatContext(finding.context)}`
 }
 
-function toOutputFinding(finding: ScanFinding) {
+interface OutputFinding extends FindingLike {
+  readonly severity: OutputSeverity
+  readonly category: OutputCategory
+}
+
+function toOutputFinding(finding: ScanFinding): OutputFinding {
   const context = findingContext(finding)
   return {
     ...(context && { context }),
@@ -106,7 +111,16 @@ export function formatSearch(rows: readonly { package: { name: string; version: 
 const MAX_ADVISORIES = 8
 const MAX_REASONS = 6
 
-export function checkOutput(result: CheckResult) {
+// Preserve the facade's types without expanding them into scanner package imports.
+type CheckOutput = Omit<ReturnType<typeof summarizeCheck>, 'name' | 'findings' | 'advisoryIds'> & {
+  package: string
+  advisoryIds?: string[]
+  advisoryCount?: number
+  findings: OutputFinding[]
+  findingsTruncated: boolean
+}
+
+export function checkOutput(result: CheckResult): CheckOutput {
   const { name, version, findings, deepScanReason, advisoryIds, startupReviewReasons, ...summary } = summarizeCheck(result)
   const shown = rankedFindings(findings).slice(0, MAX_FINDINGS)
   return {

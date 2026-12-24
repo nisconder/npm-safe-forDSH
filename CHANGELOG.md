@@ -2,6 +2,8 @@
 
 ## 2.2.0 - Unreleased
 
+- Keep adapter declarations on package-local imports in private trials.
+  Carry the reviewed SQLite declaration dependency from the 2.2.0 SDK.
 - Show up to eight startup review details, including the affected phase,
   truncated field count and conditional destinations. Keep raw inputs out
   of the summary. Include deferred paths in non-blocking CI review.

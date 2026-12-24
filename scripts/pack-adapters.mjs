@@ -23,6 +23,14 @@ function pack(dir, destination) {
     '--config.offline=true', '--out', destination], { cwd: root })
 }
 
+function assertScopedDeclarations(path, data) {
+  if (path.endsWith('.d.ts')) {
+    // Inferred references to the registry package bypass preview imports.
+    assert.doesNotMatch(data.toString('utf8'), /['"]@npm-safe\/core(?:-dsh)?(?:\/[^'"]*)?['"]/,
+      'Use package-local imports for public adapter types in ' + path)
+  }
+}
+
 function unpack(archive, dest) {
   // Validate the complete archive before writing even one file. A packer can
   // otherwise include links or dependencies found outside the staging root.
@@ -31,6 +39,7 @@ function unpack(archive, dest) {
     assert.ok(!path.includes('/node_modules/'), 'Unexpected bundled dependency: ' + path)
   }
   for (const [path, bytes] of entries) {
+    if (!path.startsWith('package/preview/scanner/')) assertScopedDeclarations(path, bytes)
     const file = join(dest, path.slice('package/'.length))
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, bytes, { flag: 'wx' })

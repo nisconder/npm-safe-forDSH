@@ -9,7 +9,10 @@ import {
   readProjectDependencies,
   shouldFailCi,
 } from '#npm-safe/scanner'
-import type { CheckResult, ScanFinding, SourceReviewBudget, StartupAnalysis, StartupPhase } from '#npm-safe/scanner'
+// Keep inferred declaration types on the same package import as the runtime.
+import type {
+  CheckResult, LocalReviewRoute, ProjectDependency, ScanFinding, SourceReviewBudget, StartupAnalysis, StartupPhase,
+} from '#npm-safe/scanner'
 type SearchResult = Awaited<ReturnType<SharedNpmSafeEngine['searchPackages']>>[number]
 
 export * from '#npm-safe/scanner'
@@ -17,11 +20,11 @@ export type { PackageCheckOptions as CheckPackageOptions } from '#npm-safe/scann
 export type { ProjectDependency as Dependency } from '#npm-safe/scanner'
 export { SECURITY_LEVEL_RANK as LEVEL_RANK } from '#npm-safe/scanner'
 
-export function readDependencies(dir: string, includeDev: boolean) {
+export function readDependencies(dir: string, includeDev: boolean): ProjectDependency[] {
   return readProjectDependencies(dir, { prod: !includeDev })
 }
 
-export function readLockfileDependencies(dir: string, includeDev: boolean) {
+export function readLockfileDependencies(dir: string, includeDev: boolean): ProjectDependency[] {
   return readProjectDependencies(dir, { lockfile: true, prod: !includeDev })
 }
 
@@ -99,7 +102,7 @@ export interface PackageResult {
   readonly deepScanReason?: string
   readonly filesScanned?: number
   readonly integrityVerified?: boolean
-  readonly reviewRoute?: Assessment['reviewRoute']
+  readonly reviewRoute?: LocalReviewRoute
   readonly advisoryStatus?: NonNullable<Assessment['malwareAdvisories']>['status']
   readonly advisoryIds?: readonly string[]
   readonly advisoryScope?: 'all-versions' | 'exact-version'
