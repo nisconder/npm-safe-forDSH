@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.2.0 - Unreleased
+## 2.2.0 - 2026-12-25
+
+- Pin both adapters to the published 2.2.0 scanner with 12 metadata rules
+  and 68 content rules. Compare versions, tags and ranges in one ordered
+  `check_packages` call. Validate every target before scheduling any checks.
 
 - Keep adapter declarations on package-local imports in private trials.
   Carry the reviewed SQLite declaration dependency from the 2.2.0 SDK.
@@ -15,7 +19,8 @@
 - Verify both installed ESM imports. Add a repeatable 2.1.0 release
   round trip with [the original npm archives](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback).
 - Require the verified scanner pin to match both adapters before publishing.
-  Use `--trial-core` while the release pin is still 2.1.0.
+- Compare the actual SDK working directory across short and long Windows
+  paths during CLI acceptance tests.
 
 ## 2.1.0 - 2026-12-24
 

@@ -25,9 +25,11 @@ npm 供应链安全工具。
 
 让 DSH 在安装前检查**具体版本**，并把命中的规则、源码位置、扫描覆盖范围和风险等级带回同一轮对话。插件由智能体按需调用。要强制拦截安装命令，还需在宿主或 CI 中执行自己的安装策略。
 
-**2.1.0 版**固定使用 `@npm-safe/core-dsh@2.1.0` 和 `@npm-safe/core@2.1.0`，内置 12 条元数据规则与 47 条内容规则。顶部 npm 徽章显示仓库公开版本。请在 DSH 组件来源中查看已安装的版本，用 `rules_list` 核对当前实例的规则。
+**2.2.0 版**固定使用 `@npm-safe/core-dsh@2.2.0` 和 `@npm-safe/core@2.2.0`，内置 12 条元数据规则与 68 条内容规则。请在 DSH 组件来源中查看已安装的版本，用 `rules_list` 核对当前实例的规则。
 
-**2.2.0 预览版**已适配 R33。本分支仍固定已发布的 2.1.0 核心。要验证 12 条元数据规则和 68 条内容规则，请用经核验的 2.2.0 核心构建[私有试用包](docs/DSH-ACCEPTANCE.md#development-core-comparison)。曾安装过内嵌依赖的旧私有包时，请先在原 profile 移除旧包，再安装新版。
+比较不同版本时，把 `check_packages` 的 `names` 设为 `["lodash@4.17.20", "lodash@4.17.21", "@types/node@^24"]`。每行保留原始输入，解析成功后显示实际版本号。单包工具 `check_package` 仍然分开接收包名和版本。
+
+从公开发布的 2.1.0 可直接升级。若当前 profile 曾装过内嵌依赖的旧私有包，请先[移除旧包](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback)。
 
 ## 安装
 
@@ -36,7 +38,7 @@ npm 供应链安全工具。
 直接从 npm 安装插件，DSH 会自动解析同版本的适配层和扫描核心。
 
 ```bash
-dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.1.0 --allow-build=better-sqlite3
+dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.2.0 --allow-build=better-sqlite3
 dsh --profile web --dump-config
 ```
 
@@ -74,7 +76,7 @@ pnpm run gauntlet --rounds 2
 | 工具 | 主要参数和行为 |
 |---|---|
 | `check_package` | `name` 与 `version` 分开填写。支持精确版本、范围、标签、`forceRefresh`、`deep` 和 `localFirst`。返回结构化对象 |
-| `check_packages` | `names` 接收 1–50 个包名，按输入顺序报告。`concurrency` 限制在 1–10。支持 `deep` 和 `localFirst` |
+| `check_packages` | `names` 接收 1–50 个包名，可带版本号、范围或标签，每项最多 214 个字符，按输入顺序报告。`concurrency` 限制在 1–10。支持 `deep` 和 `localFirst` |
 | `search_packages` | `query` 搜索 npm，`limit` 限制在 1–50 |
 | `watch_add`、`watch_remove`、`watch_list` | 添加前验证包存在。监控列表持久化 |
 | `rules_list`、`rule_enable`、`rule_disable` | 查看有效规则，按 `ruleId` 修改状态 |

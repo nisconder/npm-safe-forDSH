@@ -10,7 +10,7 @@ browser checks.
 
 [2026 年 12 月 24 日实测](acceptance/2026-12-24/README.md)包含三轮宿主测试、独立的 Web 界面验收和逐轮记录。
 
-- 2.2.0 候选分支的常规包仍引用已发布的 2.1.0 核心。评估 R33 时使用 `--trial-core`，选择输出目录 `trial/` 下的独立插件。
+- 2.2.0 常规包已固定到同版本的公开核心，包含 R33。仅在对照测试私有构建时使用 `--trial-core`，选择输出目录 `trial/` 下的独立插件。
 - `--previous-packs DIR` 配合 `--cli`、`--candidate-cache` 和 `--trial-core`，额外执行已发布的 2.1.0 三件套直接升级和回退。若这个 profile 安装过内嵌 `node_modules` 的旧私有包，请先退出该 profile 的进程，再用 `dsh plugin --profile <profile> remove @npm-safe/dsh-tool-npm-safe` 移除旧包。普通 2.1.0 用户无需此步骤。
 - 默认执行 `pnpm run gauntlet --rounds 2`。它使用仓库锁定的宿主和本机 SQLite 绑定，离线构建、校验、运行测试并比较重复打包的字节。
 - `--candidate-cache DIR` 在每个临时宿主中实际安装候选包。`--trial-core FILE` 再对照一份受信任的开发核心。两者都需要准备好的离线缓存。

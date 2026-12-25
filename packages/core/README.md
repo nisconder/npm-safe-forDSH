@@ -1,7 +1,7 @@
 # @npm-safe/core-dsh
 
 The DeepSeek Harness compatibility layer re-exports the shared scanner.
-Version `2.1.0` pins `@npm-safe/core@2.1.0`. Private trial bundles carry a
+Version `2.2.0` pins `@npm-safe/core@2.2.0`. Private trial bundles carry a
 separate scanner identity and source digest.
 
 ```ts
