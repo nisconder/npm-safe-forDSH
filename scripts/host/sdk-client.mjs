@@ -1,7 +1,7 @@
 // Drive a second DSH process through the official newline-delimited SDK transport.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export async function runSdk(bin, env, { JsonRpcLineTransport }, profile, preset) {
@@ -82,7 +82,11 @@ function verifyDecisions(sessionId, events, results, approvals, cwd) {
   assert.match(texts[0], /setup\.cjs/)
   assert.match(texts[2], /test\.sdk=\(unset\)/)
   assert.match(texts[5], /test\.sdk=fixture-granted/)
-  assert.ok(texts[6].includes(cwd), texts[6])
+  // The SDK can expand Windows 8.3 aliases in TEMP when it resolves the
+  // active working directory. Require the directory field itself to match.
+  const reported = /^dir: ([^\r\n]+)\r?\n/.exec(texts[6])?.[1]
+  assert.ok(reported, texts[6])
+  assert.equal(realpathSync.native(reported), realpathSync.native(cwd), texts[6])
   assert.match(texts[6], /failed: true/)
   assert.match(texts[6], /fixture-worker@1\.0\.0: suspicious/)
 }
