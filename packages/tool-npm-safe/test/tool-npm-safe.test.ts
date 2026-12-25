@@ -676,6 +676,21 @@ describe('tool-npm-safe plugin', () => {
 
   // (h) package-controlled text must not bypass the output budget
   describe('output text bounds', () => {
+    it('keeps late critical findings and the original order within each severity', async () => {
+      const result = await engine.checkPackage('a')
+      const sample = result.security.staticScan.findings[0]
+      const findings = [...Array(24).fill('medium'), 'high', 'critical', 'high', 'critical']
+        .map((severity, i) => ({ ...sample, ruleId: 'rule-' + i, severity }))
+      const scan = { ...result.security.staticScan, findings: Object.freeze(findings) }
+      engine.checkPackage.mockResolvedValueOnce({ ...result, security: { ...result.security, staticScan: scan } })
+      const tool = capturedTools.find(t => t.name === 'check_package')
+      const output = await tool.execute({ name: 'a' }, { signal: new AbortController().signal })
+      expect(output.findings.map((f: { ruleId: string }) => f.ruleId)).toEqual(
+        [25, 27, 24, 26, 0, 1, 2, 3, 4, 5].map(i => 'rule-' + i),
+      )
+      expect(output.findingsTruncated).toBe(true)
+    })
+
     it('preserves the last verdict in a maximum batch while bounding all evidence', async () => {
       const names = Array.from({ length: 50 }, (_, i) => 'n'.repeat(210) + i)
       const result = await engine.checkPackage('a')

@@ -14,13 +14,6 @@ export const MAX_NAME = 214
 const MAX_VERSION = 100
 const MAX_REPORT = 20_000
 
-const SEVERITY_RANK: Record<string, number> = {
-  low: 0,
-  medium: 1,
-  high: 2,
-  critical: 3,
-}
-
 interface FindingLike {
   readonly context?: FindingContext
   readonly ruleId: string
@@ -47,10 +40,17 @@ type OutputCategory =
   | 'known-malicious'
   | 'informational'
 
-function rankedFindings<T extends FindingLike>(findings: readonly T[]): T[] {
-  return [...findings].sort(
-    (a, b) => (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0),
-  )
+// Only the first few findings in each tier can reach the report. Keep ties
+// in input order and treat unknown severities like low, as before.
+function topFindings<T extends FindingLike>(findings: readonly T[], limit: number): T[] {
+  const tiers: T[][] = [[], [], [], []]
+  for (const finding of findings) {
+    const { severity } = finding
+    const tier = tiers[severity === 'critical' ? 0 : severity === 'high' ? 1 : severity === 'medium' ? 2 : 3]
+    if (tier.length < limit) tier.push(finding)
+    if (tiers[0].length === limit) break
+  }
+  return tiers.flat().slice(0, limit)
 }
 
 export function formatFinding(finding: FindingLike): string {
@@ -122,7 +122,7 @@ type CheckOutput = Omit<ReturnType<typeof summarizeCheck>, 'name' | 'findings' |
 
 export function checkOutput(result: CheckResult): CheckOutput {
   const { name, version, findings, deepScanReason, advisoryIds, startupReviewReasons, ...summary } = summarizeCheck(result)
-  const shown = rankedFindings(findings).slice(0, MAX_FINDINGS)
+  const shown = topFindings(findings, MAX_FINDINGS)
   return {
     ...summary,
     package: clip(name, MAX_NAME),
@@ -192,7 +192,7 @@ export function formatBatch(results: readonly BatchPackageResult[]): string {
     const prefix = clip(name, MAX_NAME) + ': '
     if (!ok || !result) return { header: prefix + 'ERROR ' + clip(error ?? 'unknown error', 140), details: '' }
     const row = summarizeCheck(result)
-    const shown = rankedFindings(row.findings).slice(0, MAX_BATCH_FINDINGS)
+    const shown = topFindings(row.findings, MAX_BATCH_FINDINGS)
     const header = prefix + row.level + ' (' + row.score + '/100, ' + row.findingCount + ' findings)' +
       (row.version ? ' v' + clip(row.version, 48) : '') + (row.exists === false ? ' unavailable' : '') +
       (row.deepScanStatus ? ' deep ' + row.deepScanStatus : '') +
@@ -248,7 +248,7 @@ export function formatCiReport(report: CiReport): string {
     let shownPackages = 0
     for (const pkg of packages) {
       const findings = pkg.findings ?? []
-      const shown = rankedFindings(findings).slice(0, MAX_BATCH_FINDINGS)
+      const shown = topFindings(findings, MAX_BATCH_FINDINGS)
       const packageLines = [
         `- ${clip(pkg.name, MAX_NAME)}@${clip(pkg.version, MAX_VERSION)}: ${pkg.level} ` +
           `(${pkg.score}/100, ${pkg.findingCount} findings)` +
