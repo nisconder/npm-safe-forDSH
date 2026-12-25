@@ -40,7 +40,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@npm-safe/core": "2.1.0"
+    "@npm-safe/core": "2.2.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@npm-safe/core': file:vendor/npm-safe-core-2.1.0.tgz
+  '@npm-safe/core': file:vendor/npm-safe-core-2.2.0.tgz
   vite: 7.3.8
   source-map-js: ^1.2.2
 
@@ -20,8 +20,8 @@ importers:
   packages/core:
     dependencies:
       '@npm-safe/core':
-        specifier: file:../../vendor/npm-safe-core-2.1.0.tgz
-        version: file:vendor/npm-safe-core-2.1.0.tgz
+        specifier: file:../../vendor/npm-safe-core-2.2.0.tgz
+        version: file:vendor/npm-safe-core-2.2.0.tgz
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -768,9 +768,9 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@npm-safe/core@file:vendor/npm-safe-core-2.1.0.tgz':
-    resolution: {integrity: sha512-eUOTAm5TZvocyVZKKN+2MhUgqHhbpRC++VHwHzwi1iSIY9geiTUruBDmBd8qfN00V/EEqLr8Pw3dSfRiVJo69A==, tarball: file:vendor/npm-safe-core-2.1.0.tgz}
-    version: 2.1.0
+  '@npm-safe/core@file:vendor/npm-safe-core-2.2.0.tgz':
+    resolution: {integrity: sha512-VsdvTdYyyiOPeOkuFnM46Z1rSSRGk9Y3VJE9A9HX/noRT743L9B/jfO6VPmZPuOc6meF8S2cBe3mS16Se51AVw==, tarball: file:vendor/npm-safe-core-2.2.0.tgz}
+    version: 2.2.0
     engines: {node: '>=20.12.0'}
     hasBin: true
 
@@ -921,6 +921,9 @@ packages:
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
+
+  '@types/better-sqlite3@7.6.13':
+    resolution: {integrity: sha512-NMv9ASNARoKksWtsq/SHakpYAYnhBrQgGD8zkLYk/jaK8jUGn08CfEdTRgYhMypUQAfzSP8W6gNLe0q19/t4VA==}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -2131,9 +2134,10 @@ snapshots:
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
 
-  '@npm-safe/core@file:vendor/npm-safe-core-2.1.0.tgz':
+  '@npm-safe/core@file:vendor/npm-safe-core-2.2.0.tgz':
     dependencies:
       '@clack/prompts': 1.7.0
+      '@types/better-sqlite3': 7.6.13
       acorn: 8.19.2
       better-sqlite3: 12.11.1
       commander: 14.0.3
@@ -2222,6 +2226,10 @@ snapshots:
   '@sindresorhus/merge-streams@4.0.0': {}
 
   '@standard-schema/spec@1.1.0': {}
+
+  '@types/better-sqlite3@7.6.13':
+    dependencies:
+      '@types/node': 24.19.2
 
   '@types/chai@5.2.3':
     dependencies:
