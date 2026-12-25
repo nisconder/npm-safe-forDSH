@@ -358,6 +358,35 @@ describe('DSH compatibility facade using the actual shared scanner', () => {
     expect(report.summary.deepIncomplete).toBe(1)
   })
 
+  it.each(['partial', 'failed'] as const)('keeps a cached %s archive blocking during a metadata CI pass', async status => {
+    const result = safeResult()
+    const level = SecurityLevel.Suspicious
+    vi.spyOn(engine, 'checkPackage').mockResolvedValue({
+      ...result, security: {
+        ...result.security, overallLevel: level, staticScan: {
+          packageName: 'a', version: '1.0.0', overallLevel: level, score: 75, findings: [],
+          scannedAt: '2026-01-01T00:00:00Z', contentScan: {
+            status, archiveBytes: 32, unpackedBytes: 16, truncated: true, filesScanned: 1, filesSkipped: 1,
+            integrityVerified: false, reason: 'incomplete fixture',
+          },
+        },
+      },
+    })
+    vi.spyOn(engine, 'recordCheckHistory').mockResolvedValue(undefined)
+    const report = await engine.ciScan({ dir, deep: false, failLevel: SecurityLevel.Unknown })
+    expect(report.failed).toBe(true)
+    expect(report.summary).toMatchObject({ suspicious: 1, deepIncomplete: 1, errors: 0 })
+    expect(report.packages[0]).toMatchObject({ failed: true, level, deepScanStatus: status, deepScanReason: 'incomplete fixture' })
+  })
+
+  it('treats an ordinary metadata pass without archive evidence independently of coverage', async () => {
+    vi.spyOn(engine, 'checkPackage').mockResolvedValue(safeResult())
+    vi.spyOn(engine, 'recordCheckHistory').mockResolvedValue(undefined)
+    const report = await engine.ciScan({ dir, deep: false })
+    expect(report.failed).toBe(false)
+    expect(report.summary).toMatchObject({ safe: 1, deepIncomplete: 0, errors: 0 })
+  })
+
   it('blocks enabled LLM critical evidence even when the reported level would pass', async () => {
     const result = safeResult()
     vi.spyOn(engine, 'checkPackage').mockResolvedValue({

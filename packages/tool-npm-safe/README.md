@@ -10,11 +10,11 @@ A [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness) plug
 
 ## Installation
 
-Install the plugin in the profile you will use. Version 2.1.0 pins
-`@npm-safe/core-dsh@2.1.0` and the published `@npm-safe/core@2.1.0`.
+Install the plugin in the profile you will use. Version 2.2.0 pins
+`@npm-safe/core-dsh@2.2.0` and the published `@npm-safe/core@2.2.0`.
 
 ```bash
-dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.1.0 --allow-build=better-sqlite3
+dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.2.0 --allow-build=better-sqlite3
 dsh --profile web --dump-config
 ```
 
@@ -62,7 +62,7 @@ have unresolved startup paths. See `reviewRoute`, `startupReviewReasons` and
 | Tool | Behavior |
 |---|---|
 | `check_package` | One `name` and optional `version`, `forceRefresh`, `deep`, `localFirst` |
-| `check_packages` | Up to 50 `names`, optional `concurrency` (1–10), `deep` and `localFirst` |
+| `check_packages` | Up to 50 `names` such as `["lodash@4.17.21", "@types/node@^24", "express@latest"]`, 214 characters per entry. Optional `concurrency` (1–10), `deep` and `localFirst` |
 | `search_packages` | Registry keyword `query` and `limit` (1–50) |
 | `watch_add`, `watch_remove`, `watch_list` | Persistent watchlist, with an existence check before adding |
 | `refresh_all` | Force fresh checks of watched packages in a cancellable DSH job |

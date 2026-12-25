@@ -24,7 +24,11 @@
 
 Ask DSH to inspect an **exact npm release** before installing it. The agent gets a score, a risk level, findings, file locations and coverage information in the conversation. The agent chooses when to call these tools. Enforce mandatory install checks in the host or CI. Shell commands remain outside the plugin's control.
 
-**Version 2.1.0** pins `@npm-safe/core-dsh@2.1.0` and `@npm-safe/core@2.1.0` with 12 metadata rules and 47 content rules. The npm badge tracks the registry. Check the plugin's source details in DSH for the installed version and use `rules_list` to see the active rules.
+**Version 2.2.0** pins `@npm-safe/core-dsh@2.2.0` and `@npm-safe/core@2.2.0` with 12 metadata rules and 68 content rules. Check the plugin's source details in DSH for the installed version and use `rules_list` to see the active rules.
+
+To compare releases, pass `["lodash@4.17.20", "lodash@4.17.21", "@types/node@^24"]` as `names` to `check_packages`. Each row shows the input and the resolved version when available. For `check_package`, pass the name and version separately.
+
+You can upgrade the public 2.1.0 plugin directly. If a profile used an older private bundle with nested dependencies, [remove that bundle first](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback).
 
 ## Install
 
@@ -33,7 +37,7 @@ The example uses the `web` profile in DSH `0.3.0-rc.4`. The adapter requires Nod
 Install the plugin from npm. DSH resolves the matching facade and scanner automatically.
 
 ```bash
-dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.1.0 --allow-build=better-sqlite3
+dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.2.0 --allow-build=better-sqlite3
 dsh --profile web --dump-config
 ```
 
@@ -58,7 +62,7 @@ pnpm install --frozen-lockfile
 pnpm run gauntlet --rounds 2
 ```
 
-The gauntlet runs offline by default. It validates the scanner archive, installed files and lockfile, builds and typechecks both packages, runs unit tests and drives the DSH host and official plugin manager. Each round repacks the adapters and compares their bytes. Successful runs put two standard tarballs, one `-local.0` candidate, `SHA512SUMS` and `gauntlet-report.json` in `release-assets/adapters-2.1.0/`. To package an existing build, run `pnpm run pack:local`.
+The gauntlet runs offline by default. It validates the scanner archive, installed files and lockfile, builds and typechecks both packages, runs unit tests and drives the DSH host and official plugin manager. Each round repacks the adapters and compares their bytes. Successful runs put two standard tarballs, one `-local.0` candidate, `SHA512SUMS` and `gauntlet-report.json` in `release-assets/adapters-2.2.0/`. To package an existing build, run `pnpm run pack:local`.
 
 To test a local build, replace the npm specifier in the install command with the path to the `-local.0.tgz` archive. It includes the facade and still requires the shared scanner and its dependencies. Use separate profiles for private trials. For an [upgrade and rollback test](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback), stop the running profile before each replacement.
 
@@ -71,7 +75,7 @@ To compare a trusted local scanner checkout, run `pnpm run pack:trial-core ../np
 | Tool | Inputs and behavior |
 |---|---|
 | `check_package` | Separate `name` from `version`. Supports exact versions, ranges, tags, `forceRefresh`, `deep` and `localFirst`. Returns a structured object |
-| `check_packages` | `names` accepts 1–50 package names. Reports in input order. `concurrency` is clamped to 1–10. Supports `deep` and `localFirst` |
+| `check_packages` | `names` accepts 1–50 names with optional versions, ranges or tags, up to 214 characters per entry. Reports in input order. `concurrency` is clamped to 1–10. Supports `deep` and `localFirst` |
 | `search_packages` | Search npm by `query`. `limit` is clamped to 1–50 |
 | `watch_add`, `watch_remove`, `watch_list` | Persist a watchlist. Adding a new package checks that it exists |
 | `rules_list`, `rule_enable`, `rule_disable` | List effective rules or change the status of a known `ruleId` |

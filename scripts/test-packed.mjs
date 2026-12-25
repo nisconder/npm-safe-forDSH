@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { gunzipSync } from 'node:zlib'
 import { readCoreArchive, readEntries } from './core-archive.mjs'
 import { verifyCandidate, cachePaths } from './host/installed-candidate.mjs'
+import { stagePreviousRelease } from './previous-release.mjs'
 import { trialCore } from './trial-core.mjs'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -24,7 +25,7 @@ const path = { type: 'string' }
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    cli: path, profile: flag, upgrade: flag, 'verify-packs': path, 'dev-core': path, 'trial-core': path,
+    cli: path, profile: flag, upgrade: flag, 'verify-packs': path, 'previous-packs': path, 'dev-core': path, 'trial-core': path,
     'candidate-cache': path, 'live-registry': flag, ptc: flag, headless: flag, sdk: flag, acp: flag, web: flag,
   },
 })
@@ -35,6 +36,8 @@ for (const key of ['live-registry', 'ptc', 'headless', 'sdk', 'acp', 'web']) {
   if (args[key] !== undefined) assert.ok(cli && args[key], '--' + key + ' requires --cli <host-dir>')
 }
 const profile = cli || args.profile
+const previous = args['previous-packs']
+if (previous !== undefined) assert.ok(args.upgrade && previous.trim(), '--previous-packs <dir> requires --upgrade')
 if (args.upgrade) {
   assert.ok(cli && args['trial-core'] && args['candidate-cache'], 'Upgrade needs --cli, --trial-core and --candidate-cache')
   assert.ok(!['headless', 'acp', 'ptc', 'web', 'sdk', 'live-registry'].some(key => args[key]),
@@ -63,7 +66,7 @@ function link(name, source = join(hostDir, 'node_modules', name)) {
   symlinkSync(realpathSync(source), target, 'junction')
 }
 
-async function expectInstall(local, release, trial, dir = scratch) {
+async function expectInstall(local, { release, facade }, trial, dir = scratch) {
   const checksums = {}
   const record = (prefix, entries) => {
     for (const [key, bytes] of entries) {
@@ -77,7 +80,7 @@ async function expectInstall(local, release, trial, dir = scratch) {
     record(release.name, archive.entries)
   }
   writeFileSync(join(dir, 'expected-install.json'), JSON.stringify({
-    name: local.name, version: local.version, scanner: trial?.pkg.version ?? release.version,
+    name: local.name, version: local.version, facade: facade.version, scanner: trial?.pkg.version ?? release.version,
     trial: trial?.source, checksums,
   }))
 }
@@ -109,7 +112,7 @@ try {
   const trial = await trialCore(args['trial-core'])
   const local = (profile || cache) && packCandidate(scratch, pair, trial)
   if (trial) console.log('PRIVATE TRIAL: ' + trial.pkg.version + ' (not a release verification)')
-  if (cache) await expectInstall(local, release, trial)
+  if (cache) await expectInstall(local, pair, trial)
   function verifyPacks(dir, candidate, staged) {
     if (staged === undefined) return
     const archives = archiveNames(pair, candidate)
@@ -124,10 +127,17 @@ try {
   if (args.upgrade) {
     const base = join(scratch, 'baseline')
     mkdirSync(base)
-    for (const pack of ['core.tgz', 'tool-npm-safe.tgz']) copyFileSync(join(scratch, pack), join(base, pack))
-    const original = packCandidate(base, pair)
-    await expectInstall(original, release, undefined, base)
-    verifyPacks(base, original, staged)
+    if (previous) {
+      assert.equal(plugin.version, '2.2.0', 'Expected the 2.2.0 adapter for the published upgrade test')
+      assert.equal(trial.source.version, plugin.version, 'Trial scanner and adapter releases must match')
+      verifyPacks(scratch, undefined, staged)
+      stagePreviousRelease(resolve(previous), base, release)
+    } else {
+      for (const pack of ['core.tgz', 'tool-npm-safe.tgz']) copyFileSync(join(scratch, pack), join(base, pack))
+      const original = packCandidate(base, pair)
+      await expectInstall(original, pair, undefined, base)
+      verifyPacks(base, original, staged)
+    }
   }
   const source = realpathSync(dev ?? join(root, 'packages/core/node_modules', release.name))
   const scanner = readJson(join(source, 'package.json'))

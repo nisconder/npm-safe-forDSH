@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { readEntries } from './core-archive.mjs'
-import { isTrialRuntime, trialCore } from './trial-core.mjs'
+import { isTrialRuntime, trialCore, trialDependencies } from './trial-core.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const release = JSON.parse(readFileSync(join(root, 'vendor/core-release.json'), 'utf8'))
@@ -65,6 +65,24 @@ test('the trial input selects runtime assets and excludes build files and instal
     'dist/node_modules/a/main.js', 'dist/private.key', 'src/scanner.ts', 'postinstall.js', 'package.json']) {
     assert.ok(!isTrialRuntime(file), file)
   }
+})
+
+test('only the reviewed SQLite type pin may augment a 2.1.0 to 2.2.0 trial', () => {
+  const old = { version: '2.1.0', dependencies: { scanner: '^1' } }
+  const reviewed = { ...old.dependencies, '@types/better-sqlite3': '7.6.13' }
+  const next = { version: '2.2.0', dependencies: reviewed }
+  assert.deepEqual(trialDependencies(old, old), old.dependencies)
+  assert.deepEqual(trialDependencies(old, next), reviewed)
+  assert.deepEqual(trialDependencies(next, next), reviewed)
+  const reject = (from, to) => assert.throws(() => trialDependencies(from, to), /same production dependencies/)
+  reject({ ...old, version: '2.0.0' }, next)
+  reject(old, { ...next, version: '2.2.1' })
+  reject(next, { ...next, dependencies: old.dependencies })
+  for (const dependencies of [
+    { ...reviewed, scanner: '^2' }, { '@types/better-sqlite3': '7.6.13' },
+    { ...reviewed, '@types/extra': '1.0.0' }, { ...reviewed, '@types/better-sqlite3': '^7.6.13' },
+    { ...reviewed, '@types/better-sqlite3': '7.6.14' },
+  ]) reject(old, { ...next, dependencies })
 })
 
 test('an explicit trial has its own identity, excludes CLI files and rejects production dependency drift', async t => {

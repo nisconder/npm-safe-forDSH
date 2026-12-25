@@ -351,6 +351,84 @@ describe('tool-npm-safe plugin', () => {
     expect(text).toContain('reference MAL-2099-1234 fixture@1.0.0 (exact file)')
   })
 
+  it('distinguishes chunk evidence and uncertain reviews in single, batch and CI results', async () => {
+    const base = await engine.checkPackage('a')
+    const privateLocation = { filePath: 'PRIVATE_FIXTURE', line: 3 }
+    const flow = {
+      phase: 'install', startupPath: ['entry.js'], destination: 'external', sink: { kind: 'http' },
+      inputs: [{ kind: 'environment', value: 'PRIVATE_FIXTURE' }],
+      chunks: { split: privateLocation, loop: privateLocation, client: 'node:https', encoding: 'form' },
+    }
+    const findings = [{ ...base.security.staticScan.findings[0], startupFlow: flow, codeSnippet: 'PRIVATE_FIXTURE' }]
+    const reviews = [
+      { phase: 'install', reason: 'truncated-payload', truncated: { cut: privateLocation, sources: flow.inputs } },
+      { phase: 'bin', reason: 'truncated-payload', truncated: { cut: privateLocation, secondCut: privateLocation } },
+      { phase: 'module', reason: 'unresolved-destination', fallback: privateLocation, flow },
+    ]
+    const contentScan = { ...base.security.staticScan.contentScan, startupAnalysis: { deferredRuntimePaths: 0, reviews } }
+    const result = {
+      ...base, security: { ...base.security, overallLevel: 'suspicious', staticScan: { findings, contentScan } },
+    }
+    engine.checkPackage.mockResolvedValueOnce(result)
+    engine.checkPackages.mockResolvedValueOnce([{ name: 'a', ok: true, result }])
+    const { summarizeCheck } = await import('@npm-safe/core-dsh')
+    engine.ciScan.mockResolvedValueOnce({
+      dir: '/project', dependencyCount: 1, failed: false, failLevel: 'dangerous', summary: { suspicious: 1 },
+      packages: [{ ...summarizeCheck(result), failed: false }],
+    })
+    const single = capturedTools.find(t => t.name === 'check_package')
+    const exec = { signal: new AbortController().signal }
+    const value = await single.execute({ name: 'a' }, exec)
+    expect(validateJsonSchemaValue(single.output.schema, value)).toEqual([])
+    expect(value.findings[0].context).toMatchObject({ chunkClient: 'node:https', chunkEncoding: 'form' })
+    expect(value.startupReviewDetails).toEqual([
+      { phase: 'install', reason: 'truncated-payload', truncatedFields: 1 },
+      { phase: 'bin', reason: 'truncated-payload', truncatedFields: 2 },
+      { phase: 'module', reason: 'unresolved-destination', destinationCondition: 'environment-unset' },
+    ])
+    expect(value.findingCount).toBe(1)
+    expect(value.startupReviewCount).toBe(3)
+    expect(JSON.stringify(value)).not.toContain('PRIVATE_FIXTURE')
+    for (const output of [
+      single.output.render({}, value)[0].text,
+      await capturedTools.find(t => t.name === 'check_packages').execute({ names: ['a'] }, exec),
+      await capturedTools.find(t => t.name === 'ci_scan').execute({}, exec),
+    ]) {
+      expect(output).toContain('chunks via node:https (form)')
+      expect(output).toContain('install: 1 truncated field')
+      expect(output).toContain('bin: 2 truncated fields')
+      expect(output).toContain('input inclusion uncertain')
+      expect(output).toContain('module: external target only if environment setting is unset')
+      expect(output).not.toContain('PRIVATE_FIXTURE')
+    }
+  })
+
+  it('does not pass unknown flow labels or unbounded review extensions through the wire schema', async () => {
+    const base = await engine.checkPackage('a')
+    const unknown = 'PRIVATE_FIXTURE'.repeat(2_000)
+    const startupFlow = {
+      phase: 'install', destination: 'external', sink: { kind: 'http' }, startupPath: [],
+      inputs: [{ kind: 'account' }, { kind: unknown }], guard: { kind: unknown },
+      chunks: { encoding: unknown, client: 'fetch' },
+    }
+    const reviews = [
+      { phase: 'module', reason: unknown }, { phase: unknown, reason: 'truncated-payload' },
+      ...Array.from({ length: 80 }, () => ({ phase: 'bin', reason: 'truncated-payload', truncated: {} })),
+    ]
+    const contentScan = { ...base.security.staticScan.contentScan, startupAnalysis: { deferredRuntimePaths: 0, reviews } }
+    const findings = [{ ...base.security.staticScan.findings[0], startupFlow }]
+    engine.checkPackage.mockResolvedValueOnce({ ...base, security: { ...base.security, staticScan: { findings, contentScan } } })
+    const tool = capturedTools.find(t => t.name === 'check_package')
+    const value = await tool.execute({ name: 'a' }, { signal: new AbortController().signal })
+    expect(validateJsonSchemaValue(tool.output.schema, value)).toEqual([])
+    expect(value.findings[0].context.inputKinds).toEqual(['account'])
+    expect(value.findings[0].context).not.toHaveProperty('chunkClient')
+    expect(value.startupReviewCount).toBe(82)
+    expect(value.startupReviewDetails).toHaveLength(8)
+    expect(JSON.stringify(value)).not.toContain('PRIVATE_FIXTURE')
+    expect(tool.output.render({}, value)[0].text).toContain('74 review details omitted')
+  })
+
   it('lists the shared install rules and preserves their findings in DSH structured output', async () => {
     const { CONTENT_SCAN_RULES } = await vi.importActual<typeof import('@npm-safe/core-dsh')>('@npm-safe/core-dsh')
     const ruleIds = ['content-install-background-worker', 'content-install-user-service']
@@ -576,6 +654,26 @@ describe('tool-npm-safe plugin', () => {
     expect(output).not.toContain('all-clear@')
   })
 
+  it('retains deferred runtime coverage below the CI threshold without changing the verdict', async () => {
+    const base = {
+      exists: true, version: '1.0.0', level: 'safe', score: 100, findingCount: 0, failed: false,
+      reviewRoute: 'local-complete', deepScanStatus: 'complete', startupReviewCount: 0,
+    }
+    engine.ciScan.mockResolvedValueOnce({
+      dir: '/project', dependencyCount: 2, failLevel: 'dangerous', failed: false, summary: { safe: 2 },
+      packages: [
+        { ...base, name: 'clean', deferredRuntimePaths: 0 },
+        { ...base, name: 'partially-parsed', deferredRuntimePaths: 3 },
+      ],
+    })
+    const output = await capturedTools.find(t => t.name === 'ci_scan').execute({}, { signal: new AbortController().signal })
+    expect(output).toContain('failed: false')
+    expect(output).toContain('non-blocking review: 1')
+    expect(output).toContain('partially-parsed@1.0.0: safe')
+    expect(output).toContain('deferred paths 3')
+    expect(output).not.toContain('clean@')
+  })
+
   // (h) package-controlled text must not bypass the output budget
   describe('output text bounds', () => {
     it('keeps late critical findings and the original order within each severity', async () => {
@@ -666,6 +764,22 @@ describe('tool-npm-safe plugin', () => {
       expect(shown + Number(omitted![1])).toBe(packages.length)
       expect((result.match(/\[high\/install-script\]/g) ?? []).length).toBe(shown * 3)
     })
+    it('reserves an omission notice for later CI reviews when failures exhaust the report', async () => {
+      const base = { exists: true, version: '1.0.0', score: 0, findingCount: 0 }
+      const failures = Array.from({ length: 1000 }, (_, index) => ({
+        ...base, name: 'pkg-' + index, level: 'dangerous', failed: true,
+      }))
+      engine.ciScan.mockResolvedValueOnce({
+        dir: '/ws', dependencyCount: 1001, failLevel: 'dangerous', failed: true, summary: { dangerous: 1000, suspicious: 1 },
+        packages: [...failures, { ...base, name: 'follow-up', level: 'suspicious', failed: false }],
+      })
+      const output = await capturedTools.find(t => t.name === 'ci_scan').execute({}, { signal: new AbortController().signal })
+      expect(output.length).toBeLessThanOrEqual(20_000)
+      expect(output).toContain('non-blocking review: 1')
+      expect(output).toContain('failed packages not shown')
+      expect(output).toMatch(/review packages:\n(?:- follow-up@|\(\+1 review packages not shown)/)
+    })
+
     const hugeFinding = () => ({
       ruleId: 'registry-mismatch',
       ruleName: 'Registry mismatch',
@@ -977,9 +1091,46 @@ describe('tool-npm-safe plugin', () => {
 
     it.each([
       ['api_key', 'test'], ['custom.accessToken', 'value'], ['proxy', 'https://test:abc@proxy.invalid/'],
+      ['mirror', 'https://mirror.invalid/path?access_token=PRIVATE_FIXTURE'],
+      ['mirror', 'https://mirror.invalid/path?lang=en&X-Amz-Signature=PRIVATE_FIXTURE'],
     ])('redacts credential-like setting %s', async (key, value) => {
       engine.getSetting.mockResolvedValueOnce(value)
       expect(await capturedTools.find(t => t.name === 'settings_get').execute({ key })).toBe(key + '=(redacted)')
+    })
+
+    it('keeps authenticated registry URLs out of errors, evidence and approval reasons', async () => {
+      const signed = 'https://registry.invalid/archive.tgz?token=PRIVATE_FIXTURE'
+      const long = 'https://user:PRIVATE_FIXTURE' + 'x'.repeat(2000) + '@registry.invalid/'
+      const exec = { signal: new AbortController().signal }
+      const ci = capturedTools.find(t => t.name === 'ci_scan')
+      engine.ciScan.mockRejectedValueOnce(new Error('Cannot scan locked dependency a: non-npm registry archive ' + signed))
+      await expect(ci.execute({ lockfile: true }, exec)).rejects.toThrow('non-npm registry archive (redacted)')
+      const single = capturedTools.find(t => t.name === 'check_package')
+      const result = await engine.checkPackage('a')
+      const finding = { ...result.security.staticScan.findings[0], message: 'Registry mismatch: ' + long, codeSnippet: signed }
+      engine.checkPackage.mockResolvedValueOnce({
+        ...result, security: { ...result.security, staticScan: { findings: [finding] } },
+      })
+      const value = await single.execute({ name: 'a' }, exec)
+      expect(value.findings[0].message).toContain('Registry mismatch: (redacted)')
+      expect(JSON.stringify(value)).not.toContain('PRIVATE_FIXTURE')
+      engine.checkPackages.mockResolvedValueOnce([{ name: 'a', ok: false, error: 'Registry error: ' + signed }])
+      const batch = await capturedTools.find(t => t.name === 'check_packages').execute({ names: ['a'] }, exec)
+      expect(batch).toContain('Registry error: (redacted)')
+      const gate = capturedListeners.find(l => l.event === 'tools/pre-execute')!
+      const decision = await gate.listener({ name: 'watch_remove', arguments: { name: long } }, async () => ({ kind: 'allow' }))
+      expect(decision.kind).toBe('ask')
+      expect(decision.reason).not.toContain('PRIVATE_FIXTURE')
+    })
+
+    it('keeps cancellation identity across registry errors and ordinary URLs readable', async () => {
+      const cancelled = new DOMException('Cancelled', 'AbortError')
+      engine.checkPackage.mockRejectedValueOnce(cancelled)
+      const tool = capturedTools.find(t => t.name === 'check_package')
+      await expect(tool.execute({ name: 'a' }, { signal: new AbortController().signal })).rejects.toBe(cancelled)
+      const ordinary = 'https://registry.invalid/archive.tgz?version=1.0.0'
+      engine.getSetting.mockResolvedValueOnce(ordinary)
+      expect(await capturedTools.find(t => t.name === 'settings_get').execute({ key: 'mirror' })).toBe('mirror=' + ordinary)
     })
 
     it('approval gate passes read-only tools through to next()', async () => {
@@ -1046,9 +1197,28 @@ describe('tool-npm-safe plugin', () => {
       await expect(tool.execute({ key: 'bad key!' })).rejects.toThrow('Invalid setting key')
     })
 
-    it.each(['..', 'a@1.0.0', 'x'.repeat(215), '@scope/', 'repo/project', 'file:../x', 'bad\nname', ''])(
+    it('keeps selectors and order in batches while single-package and watch tools take bare names', async () => {
+      const batch = capturedTools.find(t => t.name === 'check_packages')
+      const exec = { signal: new AbortController().signal }
+      const names = ['a@1.0.0', '@team/b@^2', 'a@previous', 'a@>=2 <3']
+      await batch.execute({ names }, exec)
+      expect(engine.checkPackages.mock.calls[0][0]).toEqual(names)
+      for (const operation of ['watch_add', 'watch_remove', 'check_package']) {
+        const tool = capturedTools.find(t => t.name === operation)
+        await expect(tool.execute({ name: names[0] }, exec)).rejects.toThrow('npm package name')
+      }
+      for (const name of ['a@', 'a@@latest', 'bad_name@', 'a@1\n2', 'b@file:../x', 'a@npm:b', 'a@https://redacted.invalid/x', 'a@' + '1'.repeat(214)]) {
+        await expect(batch.execute({ names: ['a', name] }, exec)).rejects.toThrow('npm package name')
+      }
+      const single = capturedTools.find(t => t.name === 'check_package')
+      await expect(single.execute({ name: 'a', version: 'file:../x' }, exec)).rejects.toThrow('Invalid registry version')
+      expect(engine.checkPackage).not.toHaveBeenCalled()
+      expect(engine.checkPackages).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['..', 'x'.repeat(215), '@scope/', 'repo/project', 'file:../x', 'bad\nname', ''])(
       'refuses invalid registry identifiers before any network call (%s)', async name => {
-        for (const operation of ['watch_add', 'check_package', 'check_packages']) {
+        for (const operation of ['watch_add', 'watch_remove', 'check_package', 'check_packages']) {
           const tool = capturedTools.find(t => t.name === operation)
           const args = operation === 'check_packages' ? { names: ['a', name] } : { name }
           await expect(tool.execute(args, { signal: new AbortController().signal })).rejects.toThrow('npm package name')
@@ -1056,6 +1226,7 @@ describe('tool-npm-safe plugin', () => {
         expect(engine.checkPackage).not.toHaveBeenCalled()
         expect(engine.checkPackages).not.toHaveBeenCalled()
         expect(engine.addToWatchlist).not.toHaveBeenCalled()
+        expect(engine.removeFromWatchlist).not.toHaveBeenCalled()
       },
     )
 

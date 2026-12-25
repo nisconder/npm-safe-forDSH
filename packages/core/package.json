@@ -1,11 +1,14 @@
 {
   "name": "@npm-safe/core-dsh",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Thin DeepSeek Harness compatibility facade for the shared @npm-safe/core scanner",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#npm-safe/scanner": "@npm-safe/core"
+  },
   "exports": {
     ".": {
       "import": "./dist/index.js",
@@ -37,7 +40,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@npm-safe/core": "2.1.0"
+    "@npm-safe/core": "2.2.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

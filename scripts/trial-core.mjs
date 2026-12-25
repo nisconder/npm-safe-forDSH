@@ -14,14 +14,24 @@ export function isTrialRuntime(file) {
     !file.split('/').some(part => ['.', '..', 'node_modules'].includes(part)))
 }
 
+// The 2.2 SDK publishes the SQLite declarations used by DatabaseManager.getDb().
+// Allow only that reviewed addition while trials still use the 2.1 release pin.
+export function trialDependencies(reference, candidate) {
+  const sqlite = '@types/better-sqlite3'
+  const addsTypes = reference.version === '2.1.0' && candidate.version === '2.2.0' &&
+    !Object.hasOwn(reference.dependencies, sqlite) && candidate.dependencies?.[sqlite] === '7.6.13'
+  const expected = addsTypes ? { ...reference.dependencies, [sqlite]: '7.6.13' } : reference.dependencies
+  assert.deepEqual(candidate.dependencies, expected, 'Trial requires the same production dependencies as the reviewed set')
+  return candidate.dependencies
+}
+
 export async function trialCore(path) {
   if (path === undefined) return
   const pin = JSON.parse(readFileSync(join(vendor, 'core-release.json'), 'utf8'))
   const reference = await readCoreArchive(join(vendor, pin.filename))
   assert.equal(reference.integrity, pin.integrity)
   const { manifest, integrity, entries, bytes } = await readCoreArchive(path)
-  // The offline host may reuse the reviewed production dependencies of the pinned core.
-  assert.deepEqual(manifest.dependencies, reference.manifest.dependencies, 'Trial requires the same production dependencies')
+  const dependencies = trialDependencies(reference.manifest, manifest)
   assert.equal(manifest.license, reference.manifest.license)
   assert.ok(entries.has('package/LICENSE'), 'Include the scanner license')
   const suffix = '-trial.r' + digest(bytes).slice(0, 12)
@@ -32,7 +42,7 @@ export async function trialCore(path) {
     // No bins, installers, source maps, shell integration, test data or personal configuration.
     if (isTrialRuntime(file)) files.set(file, data)
   }
-  const { name, type, license, main, types, exports, engines, dependencies } = reference.manifest
+  const { name, type, license, main, types, exports, engines } = reference.manifest
   const pkg = { name, version: manifest.version + suffix, private: true, type, license,
     main, types, exports, engines, npmSafeTrial: source }
   files.set('package.json', Buffer.from(JSON.stringify(pkg, null, 2) + '\n'))
@@ -42,19 +52,17 @@ export async function trialCore(path) {
   }
 }
 
-export function stageTrial(staging, trial, manifest, facade) {
-  const { name, version } = trial.pkg
-  const modules = join(staging, 'node_modules')
+export function stageTrial(preview, trial, manifest, facade) {
   for (const [path, bytes] of trial.files) {
-    const file = join(modules, name, path)
+    const file = join(preview, 'scanner', path)
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, bytes)
+    writeFileSync(file, bytes, { flag: 'wx' })
   }
-  // Declare platform dependencies only at the root. A bundled dependency list
-  // would let the packer pull unrelated modules out of parent node_modules.
+  // Only the outer package resolves production dependencies through pnpm.
   manifest.npmSafeTrial = trial.source
-  manifest.dependencies = { ...manifest.dependencies, ...trial.dependencies, [name]: version }
-  manifest.bundledDependencies.push(name)
-  const localFacade = { ...facade, private: true, dependencies: { ...facade.dependencies, [name]: version } }
-  writeFileSync(join(modules, facade.name, 'package.json'), JSON.stringify(localFacade, null, 2) + '\n')
+  manifest.dependencies = trial.dependencies
+  facade.dependencies = { [trial.pkg.name]: trial.pkg.version }
+  facade.imports = {
+    '#npm-safe/scanner': { types: './scanner/dist/index.d.ts', default: './scanner/dist/index.js' },
+  }
 }

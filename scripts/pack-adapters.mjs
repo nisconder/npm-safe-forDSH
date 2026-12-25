@@ -1,5 +1,5 @@
 // Standard registry packages plus a private, self-contained DSH adapter for pre-release trials.
-// Normally only the facade is bundled. --trial-core explicitly embeds an unreleased scanner.
+// Private packages carry the original JS in a separate preview directory.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -23,17 +23,23 @@ function pack(dir, destination) {
     '--config.offline=true', '--out', destination], { cwd: root })
 }
 
-function unpack(archive, dest, bundles = []) {
+function assertScopedDeclarations(path, data) {
+  if (path.endsWith('.d.ts')) {
+    // Inferred references to the registry package bypass preview imports.
+    assert.doesNotMatch(data.toString('utf8'), /['"]@npm-safe\/core(?:-dsh)?(?:\/[^'"]*)?['"]/,
+      'Use package-local imports for public adapter types in ' + path)
+  }
+}
+
+function unpack(archive, dest) {
   // Validate the complete archive before writing even one file. A packer can
   // otherwise include links or dependencies found outside the staging root.
   const entries = readEntries(gunzipSync(readFileSync(archive), { maxOutputLength: 50 * 1024 * 1024 }))
   for (const path of entries.keys()) {
-    if (path.includes('/node_modules/')) {
-      assert.ok(bundles.some(name => path.startsWith('package/node_modules/' + name + '/') &&
-        path.lastIndexOf('/node_modules/') === 'package'.length), 'Unexpected bundled dependency: ' + path)
-    }
+    assert.ok(!path.includes('/node_modules/'), 'Unexpected bundled dependency: ' + path)
   }
   for (const [path, bytes] of entries) {
+    if (!path.startsWith('package/preview/scanner/')) assertScopedDeclarations(path, bytes)
     const file = join(dest, path.slice('package/'.length))
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, bytes, { flag: 'wx' })
@@ -53,41 +59,62 @@ export function packAdapters(scratch, modules) {
   const facade = build('core', '@npm-safe/core-dsh')
   const plugin = build('tool-npm-safe', '@npm-safe/dsh-tool-npm-safe')
   const release = read(join(root, 'vendor/core-release.json'))
+  assert.equal(plugin.imports['#npm-safe/facade'], facade.name)
+  assert.equal(facade.imports['#npm-safe/scanner'], release.name)
   assert.equal(plugin.version, facade.version)
   assert.equal(plugin.dependencies[facade.name], facade.version)
   assert.equal(facade.dependencies[release.name], release.version)
   return { facade, plugin, release }
 }
 
+function privateManifest(pkg) {
+  const { devDependencies, scripts, publishConfig, ...runtime } = pkg
+  return { ...runtime, private: true }
+}
+
+// An unchanged scanner can ship in multiple adapter builds. Bind the
+// private plugin's cache identity to both standard packs and this layout.
+function adapterSuffix(scratch) {
+  const digest = createHash('sha512').update('npm-safe:preview-v1\0')
+  for (const name of ['core.tgz', 'tool-npm-safe.tgz']) digest.update(sha512(join(scratch, name)))
+  return '.a' + digest.digest('hex').slice(0, 12)
+}
+
 export function packCandidate(scratch, { plugin, facade }, trial) {
-  // A profile cannot resolve the unpublished facade on npm. Ship the same JS
-  // as both standard packs and expose the facade's published dependency at the top level.
+  // A hoisted in-place downgrade can leave bundled node_modules behind.
+  // Keep these files outside Node's package search path. Only the preview
+  // manifest knows how to reach them, and both adapters keep their exact JS.
   const staging = join(scratch, 'local')
+  const preview = join(staging, 'preview')
   unpack(join(scratch, 'tool-npm-safe.tgz'), staging)
-  unpack(join(scratch, 'core.tgz'), join(staging, 'node_modules', facade.name))
-  const { devDependencies, scripts, publishConfig, ...manifest } = plugin
-  Object.assign(manifest, {
-    version: plugin.version + (trial?.suffix ?? '-local.0'),
-    private: true,
-    dependencies: { ...plugin.dependencies, ...facade.dependencies },
-    bundledDependencies: [facade.name],
-  })
-  if (trial) stageTrial(staging, trial, manifest, facade)
+  unpack(join(scratch, 'core.tgz'), preview)
+  const manifest = privateManifest(plugin)
+  const adapter = privateManifest(facade)
+  manifest.version += trial ? trial.suffix + adapterSuffix(scratch) : '-local.0'
+  manifest.files = [...manifest.files, 'preview']
+  manifest.imports = {
+    '#npm-safe/facade': { types: './preview/dist/index.d.ts', default: './preview/dist/index.js' },
+  }
+  manifest.dependencies = adapter.dependencies
+  if (trial) stageTrial(preview, trial, manifest, adapter)
+  writeFileSync(join(preview, 'package.json'), JSON.stringify(adapter, null, 2) + '\n')
   writeFileSync(join(staging, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
   writeFileSync(join(staging, 'pnpm-workspace.yaml'),
     'packages:\n  - .\nnodeLinker: hoisted\nautoInstallPeers: false\nignoreScripts: true\noffline: true\n')
   const archive = join(scratch, 'candidate.tgz')
   pack(staging, archive)
   const extracted = join(scratch, 'inspect-candidate')
-  const bundled = unpack(archive, extracted, manifest.bundledDependencies)
-  assert.deepEqual(bundled.bundledDependencies, manifest.bundledDependencies)
+  const bundled = unpack(archive, extracted)
+  assert.equal(bundled.version, manifest.version)
+  assert.deepEqual(bundled.imports, manifest.imports)
+  assert.deepEqual(read(join(extracted, 'preview/package.json')), adapter)
   if (trial) {
     for (const [file, digest] of Object.entries(trial.checksums)) {
-      assert.equal(sha512(join(extracted, 'node_modules', trial.pkg.name, file)), digest, file)
+      assert.equal(sha512(join(extracted, 'preview/scanner', file)), digest, file)
     }
   }
   for (const path of [plugin.main, 'lib/evidence.js', 'lib/finding-context.js', plugin.dsh.bundle.patch,
-    join('node_modules', facade.name, facade.main)]) {
+    join('preview', facade.main), join('preview', facade.types)]) {
     assert.equal(sha512(join(extracted, path)), sha512(join(staging, path)), path)
   }
   return bundled

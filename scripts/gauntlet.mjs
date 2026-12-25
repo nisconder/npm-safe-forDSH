@@ -7,6 +7,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { publishedBaseline } from './previous-release.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const path = { type: 'string' }
@@ -14,7 +15,7 @@ const hosts = { type: 'string', multiple: true, default: [] }
 const { values: args } = parseArgs({
   options: {
     rounds: { type: 'string', default: '1' }, host: hosts, 'profile-host': hosts, cli: path,
-    'candidate-cache': path, 'trial-core': path, 'live-registry': { type: 'boolean' },
+    'candidate-cache': path, 'trial-core': path, 'previous-packs': path, 'live-registry': { type: 'boolean' },
     web: { type: 'boolean' }, out: path, help: { type: 'boolean' },
   },
 })
@@ -27,6 +28,7 @@ if (args.help) {
     '  --web                serve an authenticated Web session on loopback only (requires --cli)',
     '  --candidate-cache D  install single packs in each host from a prepared offline cache',
     '  --trial-core FILE    also stage and install a private scanner trial on all hosts (requires --candidate-cache)',
+    '  --previous-packs D   also round-trip the pinned npm 2.1.0 archives (requires --cli and --trial-core)',
     '  --live-registry      explicitly fetch is-number@7.0.0 in the CLI (requires --cli)',
     'All host paths must contain node_modules. No host is downloaded or installed.',
   ].join('\n'))
@@ -38,6 +40,9 @@ assert.ok(!args['live-registry'] || args.cli, '--live-registry requires --cli')
 assert.ok(!args.web || args.cli, '--web requires --cli')
 assert.ok(args['candidate-cache'] !== '', '--candidate-cache requires a cache path')
 const trialPath = args['trial-core']
+const previous = args['previous-packs']
+assert.ok(previous === undefined || (previous.trim() && args.cli && trialPath),
+  '--previous-packs requires an archive directory, --cli and --trial-core')
 assert.ok(trialPath === undefined || (trialPath && args['candidate-cache']), '--trial-core requires --candidate-cache')
 assert.ok(args.cli !== '' && args.out !== '' && [...args.host, ...args['profile-host']].every(Boolean), 'Expected a directory')
 assert.match(process.env.npm_execpath ?? '', /pnpm\.(?:c?js|mjs)$/i, 'Use pnpm run gauntlet')
@@ -69,12 +74,15 @@ const sessions = hostsToTest.flatMap(([stage, flags]) => {
   if (trialPath) both.push([stage + '-trial', [...base, '--trial-core', resolve(trialPath)]])
   return both
 })
-if (args.cli && trialPath) sessions.push(['upgrade', [
-  '--upgrade', '--cli', resolve(args.cli), ...install, '--trial-core', resolve(trialPath),
-]])
+if (args.cli && trialPath) {
+  const upgrade = ['--upgrade', '--cli', resolve(args.cli), ...install, '--trial-core', resolve(trialPath)]
+  sessions.push(['upgrade', upgrade])
+  if (previous) sessions.push(['published-upgrade', [...upgrade, '--previous-packs', resolve(previous)]])
+}
 
-// Compare reuse of one profile with the two fresh installations from this round.
-function upgradeSummary(output, round) {
+// The regular baseline uses this round's adapter with the pinned scanner.
+// The published baseline uses all three original, integrity-pinned 2.1.0 packages.
+function upgradeSummary(output, round, published) {
   const cli = stages.find(row => row.stage === 'cli' && row.round === round)
   const trial = stages.find(row => row.stage === 'cli-trial' && row.round === round)
   assert.ok(cli && trial)
@@ -83,7 +91,8 @@ function upgradeSummary(output, round) {
   const files = [...output.matchAll(/^Verified (\d+) installed candidate files/gm)].map(m => Number(m[1]))
   assert.equal(path.length, 3)
   assert.equal(files.length, 3)
-  for (const [index, expected] of [cli, trial, cli].entries()) {
+  const baseline = published ? publishedBaseline : cli
+  for (const [index, expected] of [baseline, trial, baseline].entries()) {
     const step = path[index]
     assert.equal(step.step, 'switch-' + index)
     assert.equal(step.version, expected.plugin)
@@ -114,8 +123,8 @@ function run(stage, argv, round) {
     assert.ok(suites.every(([, passed, total]) => Number(passed) > 0 && passed === total), 'Incomplete unit suite')
     record.pass = suites.reduce((count, match) => count + Number(match[1]), 0)
   }
-  if (stage === 'upgrade') {
-    Object.assign(record, upgradeSummary(result.stdout, round))
+  if (stage === 'upgrade' || stage === 'published-upgrade') {
+    Object.assign(record, upgradeSummary(result.stdout, round, stage === 'published-upgrade'))
   } else if (round) {
     const versions = result.stdout.match(/^DSH (\S+), plugin (\S+), shared scanner (\S+)/m)
     record.dsh = versions?.[1]
@@ -184,7 +193,7 @@ function verifiedArchives(dir, count) {
 
 try {
   run('pin, build, types and unit tests', ['scripts/use-core-tarball.mjs', '--verify'])
-  run('archive guardrails', ['--test', 'scripts/core-archive.test.mjs'])
+  run('archive guardrails', ['--test', 'scripts/core-archive.test.mjs', 'scripts/installed-candidate.test.mjs'])
   run('facade', ['scripts/smoke-facade.mjs'])
   run('pack', ['scripts/pack-adapters.mjs', artifacts])
   if (trialPath) run('pack private trial', ['scripts/pack-adapters.mjs', '--trial-core', resolve(trialPath), trials])
@@ -208,7 +217,7 @@ try {
       install: args['candidate-cache'] ? 'single-pack-offline-existing-native-binding' : 'paired-packs-linked-scanner',
       headless: true, sdk: true, sdkPreset: true, acp: true, ptc: true,
       web: args.web ? 'loopback-http-auth-and-session-controller' : 'configuration-only',
-      upgrade: !!trialPath,
+      upgrade: !!trialPath, publishedUpgrade: !!previous,
       liveRegistry: !!args['live-registry'], provider: 'scripted',
     } : null,
   }

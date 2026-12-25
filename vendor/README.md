@@ -32,9 +32,10 @@ to evaluate those builds without changing the release pin.
 4. Run `pnpm run gauntlet` and review the checksums. Commit the pin, archive
    and lockfile together.
 
-The publication workflow compares the registry core integrity with the local
-pin and checks the staged SHA-512 sums before publishing the regular facade
-and plugin archives in order. Local and trial candidates are private.
+The publication workflow first requires the two adapter versions and the
+scanner pin to agree. It then compares the registry core integrity with the
+local pin and checks the staged SHA-512 sums before publishing the regular
+facade and plugin archives in order. Local and trial candidates are private.
 For an unreleased scanner, use `--dev-core` or `--trial-core` in the
 [separate test path](../docs/DSH-ACCEPTANCE.md#development-core-comparison)
 and leave the release pin intact.

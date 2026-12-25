@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { NpmSafeEngine, SourceReviewBudget } from '@npm-safe/core-dsh'
-import type { SecurityLevel, Severity } from '@npm-safe/core-dsh'
-import { clip, contextSchema } from './finding-context.js'
+import { NpmSafeEngine, parseRegistrySpec, SourceReviewBudget } from '#npm-safe/facade'
+import type { SecurityLevel, Severity } from '#npm-safe/facade'
+import { clip, contextSchema, hasCredentialUrl, STARTUP_PHASES } from './finding-context.js'
 import {
   checkOutput, formatBatch, formatCiReport, formatEvidence, formatFinding,
   formatList, formatRules, formatSearch, MAX_ERROR, MAX_LABEL, MAX_NAME,
@@ -31,12 +31,30 @@ const MAX_SETTING_VALUE = 1_000
 const SETTING_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9._-]*$/
 const SECRET_SETTING = /(?:api[-_.]?key|auth(?:orization)?|credential|password|private[-_.]?key|secret|token)/i
 
+// The host turns thrown errors directly into tool results. Sanitize those
+// messages before dispatch returns, preserving cancellation and ordinary errors.
+function rethrowScanError(error: unknown): never {
+  if (error instanceof Error && error.name === 'AbortError') throw error
+  const message = error instanceof Error ? error.message : String(error)
+  const safe = clip(message, MAX_ERROR)
+  if (safe === message) throw error
+  throw new Error(safe)
+}
+
 function validateName(name: string): void {
   // A registry identifier here is never a URL, file path or combined name@version spec.
   if (name.length > MAX_NAME || !/^(?:@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/i.test(name) ||
     name.split('/').some(part => /^@?\.{1,2}$/.test(part))) {
     throw new Error('Expected an npm package name or @scope/name, with the version supplied separately')
   }
+}
+
+// Validate every selector before scheduling the batch. Keep the original
+// inputs so callers can distinguish two releases of the same package.
+function validateBatchTarget(spec: string): void {
+  if (spec.length > MAX_NAME) throw new Error('Expected an npm package name and selector of at most ' + MAX_NAME + ' characters')
+  try { parseRegistrySpec(spec) }
+  catch { throw new Error('Expected an npm package name with an optional version, dist-tag or semver range') }
 }
 
 function approvalTarget(exec: ToolExecution): string {
@@ -188,6 +206,20 @@ export function apply(ctx: Context, config: Config = {}) {
           advisoryScope: { type: 'string', enum: ['exact-version', 'all-versions'] },
           startupReviewCount: { type: 'integer' },
           startupReviewReasons: { type: 'array', items: { type: 'string' } },
+          startupReviewDetails: {
+            type: 'array',
+            description: 'Up to eight static review gaps. Truncated fields may omit the original inputs.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                phase: { type: 'string', enum: STARTUP_PHASES, required: true },
+                reason: { type: 'string', required: true },
+                truncatedFields: { type: 'integer', enum: [1, 2] },
+                destinationCondition: { type: 'string', enum: ['environment-unset'] },
+              },
+            },
+          },
           deferredRuntimePaths: { type: 'integer' },
           sourceReviewStatus: { type: 'string', enum: ['complete', 'skipped', 'failed'] },
           sourceVerdict: { type: 'string', enum: ['malicious', 'benign', 'unknown'] },
@@ -229,7 +261,7 @@ export function apply(ctx: Context, config: Config = {}) {
                 lineNumber: { type: 'integer' },
                 codeSnippet: {
                   type: 'string',
-                  description: 'Truncated excerpt, omitted for sensitive-exposure findings',
+                  description: 'Truncated excerpt, omitted for sensitive-exposure and startup-flow findings',
                 },
                 recommendation: { type: 'string' },
               },
@@ -261,12 +293,13 @@ export function apply(ctx: Context, config: Config = {}) {
     },
     async execute(args, exec) {
       validateName(args.name)
+      if (args.version !== undefined) parseRegistrySpec(args.name + '@' + args.version)
       const result = await engine.checkPackage(args.name, {
         version: args.version,
         forceRefresh: args.forceRefresh ?? false,
         ...scanMode(args),
         signal: exec.signal,
-      })
+      }).catch(rethrowScanError)
       return checkOutput(result)
     },
   }))
@@ -280,7 +313,7 @@ export function apply(ctx: Context, config: Config = {}) {
         type: 'array',
         required: true,
         items: { type: 'string' },
-        description: `npm package names (max ${MAX_BATCH_SIZE})`,
+        description: `npm names or name@selector (version, range or tag), up to ${MAX_BATCH_SIZE} entries of ${MAX_NAME} characters`,
       },
       concurrency: {
         type: 'integer',
@@ -300,7 +333,7 @@ export function apply(ctx: Context, config: Config = {}) {
       if (args.names.length > MAX_BATCH_SIZE) {
         throw new Error(`Too many packages: ${args.names.length} (max ${MAX_BATCH_SIZE})`)
       }
-      args.names.forEach(validateName)
+      args.names.forEach(validateBatchTarget)
       const concurrency = args.concurrency === undefined
         ? undefined
         : Math.max(1, Math.min(MAX_CONCURRENCY, Math.floor(args.concurrency)))
@@ -308,7 +341,7 @@ export function apply(ctx: Context, config: Config = {}) {
         concurrency,
         ...scanMode(args),
         signal: exec.signal,
-      })
+      }).catch(rethrowScanError)
       return formatBatch(results)
     },
   }))
@@ -332,7 +365,7 @@ export function apply(ctx: Context, config: Config = {}) {
       const rows = await engine.searchPackages(args.query, {
         size,
         signal: exec.signal,
-      })
+      }).catch(rethrowScanError)
       return formatSearch(rows)
     },
   }))
@@ -352,7 +385,7 @@ export function apply(ctx: Context, config: Config = {}) {
       // The watchlist references a cached package. Match the CLI's first-use
       // behavior, including a clear failure for a missing package.
       validateName(args.name)
-      const checked = await engine.checkPackage(args.name, { signal: exec.signal })
+      const checked = await engine.checkPackage(args.name, { signal: exec.signal }).catch(rethrowScanError)
       exec.signal.throwIfAborted()
       if (!checked.exists) throw new Error(`Package not found: ${clip(args.name, MAX_NAME)}`)
       await engine.addToWatchlist(args.name)
@@ -371,6 +404,7 @@ export function apply(ctx: Context, config: Config = {}) {
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args) {
+      validateName(args.name)
       await engine.removeFromWatchlist(args.name)
       return `Unwatched ${clip(args.name, MAX_NAME)}`
     },
@@ -477,7 +511,7 @@ export function apply(ctx: Context, config: Config = {}) {
         throw new Error(`Invalid setting key: ${clip(args.key, MAX_LABEL)}`)
       }
       const value = await engine.getSetting(args.key)
-      if (value !== null && (SECRET_SETTING.test(args.key) || /:\/\/[^/\s?#]+@/.test(value))) {
+      if (value !== null && (SECRET_SETTING.test(args.key) || hasCredentialUrl(value))) {
         return args.key + '=(redacted)'
       }
       return `${args.key}=${value === null ? '(unset)' : clip(value, MAX_SETTING_VALUE)}`
@@ -541,7 +575,7 @@ export function apply(ctx: Context, config: Config = {}) {
         prod: args.prod ?? false,
         ...scanMode(args),
         signal: exec.signal,
-      })
+      }).catch(rethrowScanError)
       return formatCiReport(report)
     },
   }))

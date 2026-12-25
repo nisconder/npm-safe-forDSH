@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.2.0 - 2026-12-25
+
+- Pin both adapters to the published 2.2.0 scanner with 12 metadata rules
+  and 68 content rules. Compare versions, tags and ranges in one ordered
+  `check_packages` call. Validate every target before scheduling any checks.
+
+- Keep adapter declarations on package-local imports in private trials.
+  Carry the reviewed SQLite declaration dependency from the 2.2.0 SDK.
+- Show up to eight startup review details, including the affected phase,
+  truncated field count and conditional destinations. Keep raw inputs out
+  of the summary. Include deferred paths in non-blocking CI review.
+- Block CI on incomplete cached content scans. Redact URL credentials,
+  omit sensitive startup excerpts and validate names before watch removal.
+- Move private adapters and trial scanners to `preview/`. A newer trial
+  can replace a published plugin and roll back without leaving a nested
+  facade ahead of the installed release in Node's search path.
+- Verify both installed ESM imports. Add a repeatable 2.1.0 release
+  round trip with [the original npm archives](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback).
+- Require the verified scanner pin to match both adapters before publishing.
+- Compare the actual SDK working directory across short and long Windows
+  paths during CLI acceptance tests.
+
 ## 2.1.0 - 2026-12-24
 
 - Pin both DSH adapters to the verified `@npm-safe/core@2.1.0` release.

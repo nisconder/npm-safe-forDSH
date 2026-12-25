@@ -1,6 +1,6 @@
 import { clip, findingContext, formatContext, type FindingContext } from './finding-context.js'
-import { summarizeCheck } from '@npm-safe/core-dsh'
-import type { BatchPackageResult, CheckResult, CiReport, PackageResult, RuleDescriptor, ScanFinding } from '@npm-safe/core-dsh'
+import { summarizeCheck } from '#npm-safe/facade'
+import type { BatchPackageResult, CheckResult, CiReport, PackageResult, RuleDescriptor, ScanFinding } from '#npm-safe/facade'
 
 const MAX_FINDINGS = 10
 const MAX_BATCH_FINDINGS = 3
@@ -64,7 +64,12 @@ export function formatFinding(finding: FindingLike): string {
     `${clip(finding.message, MAX_MESSAGE)}${location}${formatContext(finding.context)}`
 }
 
-function toOutputFinding(finding: ScanFinding) {
+interface OutputFinding extends FindingLike {
+  readonly severity: OutputSeverity
+  readonly category: OutputCategory
+}
+
+function toOutputFinding(finding: ScanFinding): OutputFinding {
   const context = findingContext(finding)
   return {
     ...(context && { context }),
@@ -76,7 +81,7 @@ function toOutputFinding(finding: ScanFinding) {
     ...(finding.filePath ? { filePath: clip(finding.filePath, MAX_PATH) } : {}),
     ...(finding.lineNumber ? { lineNumber: finding.lineNumber } : {}),
     // Excerpts can contain the very credential the rule asks the user to rotate.
-    ...(finding.codeSnippet && finding.category !== 'sensitive-exposure'
+    ...(finding.codeSnippet && finding.category !== 'sensitive-exposure' && !finding.startupFlow
       ? { codeSnippet: clip(finding.codeSnippet, MAX_SNIPPET) } : {}),
     ...(finding.recommendation
       ? { recommendation: clip(finding.recommendation, MAX_RECOMMENDATION) }
@@ -106,7 +111,16 @@ export function formatSearch(rows: readonly { package: { name: string; version: 
 const MAX_ADVISORIES = 8
 const MAX_REASONS = 6
 
-export function checkOutput(result: CheckResult) {
+// Preserve the facade's types without expanding them into scanner package imports.
+type CheckOutput = Omit<ReturnType<typeof summarizeCheck>, 'name' | 'findings' | 'advisoryIds'> & {
+  package: string
+  advisoryIds?: string[]
+  advisoryCount?: number
+  findings: OutputFinding[]
+  findingsTruncated: boolean
+}
+
+export function checkOutput(result: CheckResult): CheckOutput {
   const { name, version, findings, deepScanReason, advisoryIds, startupReviewReasons, ...summary } = summarizeCheck(result)
   const shown = topFindings(findings, MAX_FINDINGS)
   return {
@@ -150,6 +164,19 @@ export function formatEvidence(pkg: Evidence): string {
   if (pkg.startupReviewCount) {
     const reasons = pkg.startupReviewReasons?.slice(0, MAX_REASONS).map(s => clip(s, MAX_LABEL)).join(', ')
     parts.push('startup reviews ' + pkg.startupReviewCount + (reasons ? ' (' + reasons + ')' : ''))
+    const details = pkg.startupReviewDetails
+    if (details) {
+      for (const detail of details) {
+        if (detail.truncatedFields) {
+          parts.push(detail.phase + ': ' + detail.truncatedFields +
+            (detail.truncatedFields === 1 ? ' truncated field' : ' truncated fields') + ', input inclusion uncertain')
+        } else if (detail.destinationCondition === 'environment-unset') {
+          parts.push(detail.phase + ': external target only if environment setting is unset')
+        }
+      }
+      const omitted = pkg.startupReviewCount - details.length
+      if (omitted > 0) parts.push(omitted + ' review details omitted')
+    }
   }
   if (pkg.deferredRuntimePaths) parts.push('deferred paths ' + pkg.deferredRuntimePaths)
   if (pkg.sourceReviewStatus) {
@@ -207,17 +234,16 @@ export function formatCiReport(report: CiReport): string {
   // A passing threshold does not certify that a startup path or advisory lookup was resolved.
   const review = report.packages.filter(pkg => !pkg.failed && !pkg.error && (
     pkg.level !== 'safe' || pkg.reviewRoute === 'manual-review' || pkg.reviewRoute === 'unresolved' ||
-    pkg.advisoryStatus === 'unavailable' || pkg.sourceReviewStatus === 'failed' ||
+    pkg.advisoryStatus === 'unavailable' || pkg.sourceReviewStatus === 'failed' || (pkg.deferredRuntimePaths ?? 0) > 0 ||
     ((pkg.startupReviewCount || pkg.reviewRoute === 'source-fallback') && pkg.sourceVerdict !== 'benign')
   ))
   if (review.length) parts.push('non-blocking review: ' + review.length)
-  function appendPackages(label: string, packages: readonly PackageResult[]) {
+  const heading = (label: string) => label + ' packages:'
+  const omittedNotice = (label: string, count: number) =>
+    `(+${count} ${label} packages not shown; report output limit reached)`
+  function appendPackages(label: string, packages: readonly PackageResult[], budget: number) {
     if (packages.length === 0) return
-    const heading = label + ' packages:'
-    if (parts.join('\n').length + heading.length + 100 > MAX_REPORT) return
-    parts.push(heading)
-    const omittedNotice = (count: number) =>
-      `(+${count} ${label} packages not shown; report output limit reached)`
+    parts.push(heading(label))
     let outputLength = parts.join('\n').length
     let shownPackages = 0
     for (const pkg of packages) {
@@ -239,17 +265,19 @@ export function formatCiReport(report: CiReport): string {
       const packageText = packageLines.join('\n')
       const remaining = packages.length - shownPackages - 1
       // Reserve the omission notice while keeping each package's evidence whole.
-      const noticeLength = remaining > 0 ? omittedNotice(remaining).length + 1 : 0
-      if (outputLength + packageText.length + 1 + noticeLength > MAX_REPORT) break
+      const noticeLength = remaining > 0 ? omittedNotice(label, remaining).length + 1 : 0
+      if (outputLength + packageText.length + 1 + noticeLength > budget) break
       parts.push(packageText)
       outputLength += packageText.length + 1
       shownPackages++
     }
     if (shownPackages < packages.length) {
-      parts.push(omittedNotice(packages.length - shownPackages))
+      parts.push(omittedNotice(label, packages.length - shownPackages))
     }
   }
-  appendPackages('failed', failedPackages)
-  appendPackages('review', review)
+  // A full page of failures must leave room to account for the review section.
+  const reserve = review.length ? heading('review').length + omittedNotice('review', review.length).length + 2 : 0
+  appendPackages('failed', failedPackages, MAX_REPORT - reserve)
+  appendPackages('review', review, MAX_REPORT)
   return parts.join('\n')
 }
