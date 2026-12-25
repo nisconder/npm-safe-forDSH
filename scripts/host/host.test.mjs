@@ -276,6 +276,14 @@ test('search and batch use DSH JSON dispatch and preserve the order of scoped in
   const rows = await success('check_packages', { names: ['@example/fixture', 'fixture-paper'], concurrency: 2, deep: true })
   assert.ok(rows.startsWith('@example/fixture:'))
   assert.match(rows, /fixture-paper:/)
+  const releases = await success('check_packages', {
+    names: ['fixture-paper@^1', '@example/fixture@3.0.0', 'fixture-paper@latest'], concurrency: 2,
+  })
+  assert.match(releases, /^fixture-paper@\^1: .* v1\.0\.0/m)
+  assert.match(releases, /^@example\/fixture@3\.0\.0: .* v3\.0\.0/m)
+  assert.match(releases, /^fixture-paper@latest: .* v2\.0\.0/m)
+  assert.ok(releases.indexOf('fixture-paper@^1:') < releases.indexOf('fixture-paper@latest:'))
+  assert.equal((await invoke('check_packages', { names: ['fixture-paper@file:../local'] })).isError, true)
   assert.equal((await invoke('check_packages', { names: [] })).isError, true)
 })
 

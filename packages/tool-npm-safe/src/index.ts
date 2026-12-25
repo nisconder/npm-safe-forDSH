@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { NpmSafeEngine, SourceReviewBudget } from '#npm-safe/facade'
+import { NpmSafeEngine, parseRegistrySpec, SourceReviewBudget } from '#npm-safe/facade'
 import type { SecurityLevel, Severity } from '#npm-safe/facade'
 import { clip, contextSchema, hasCredentialUrl, STARTUP_PHASES } from './finding-context.js'
 import {
@@ -47,6 +47,14 @@ function validateName(name: string): void {
     name.split('/').some(part => /^@?\.{1,2}$/.test(part))) {
     throw new Error('Expected an npm package name or @scope/name, with the version supplied separately')
   }
+}
+
+// Validate every selector before scheduling the batch. Keep the original
+// inputs so callers can distinguish two releases of the same package.
+function validateBatchTarget(spec: string): void {
+  if (spec.length > MAX_NAME) throw new Error('Expected an npm package name and selector of at most ' + MAX_NAME + ' characters')
+  try { parseRegistrySpec(spec) }
+  catch { throw new Error('Expected an npm package name with an optional version, dist-tag or semver range') }
 }
 
 function approvalTarget(exec: ToolExecution): string {
@@ -285,6 +293,7 @@ export function apply(ctx: Context, config: Config = {}) {
     },
     async execute(args, exec) {
       validateName(args.name)
+      if (args.version !== undefined) parseRegistrySpec(args.name + '@' + args.version)
       const result = await engine.checkPackage(args.name, {
         version: args.version,
         forceRefresh: args.forceRefresh ?? false,
@@ -304,7 +313,7 @@ export function apply(ctx: Context, config: Config = {}) {
         type: 'array',
         required: true,
         items: { type: 'string' },
-        description: `npm package names (max ${MAX_BATCH_SIZE})`,
+        description: `npm names or name@selector (version, range or tag), up to ${MAX_BATCH_SIZE} entries of ${MAX_NAME} characters`,
       },
       concurrency: {
         type: 'integer',
@@ -324,7 +333,7 @@ export function apply(ctx: Context, config: Config = {}) {
       if (args.names.length > MAX_BATCH_SIZE) {
         throw new Error(`Too many packages: ${args.names.length} (max ${MAX_BATCH_SIZE})`)
       }
-      args.names.forEach(validateName)
+      args.names.forEach(validateBatchTarget)
       const concurrency = args.concurrency === undefined
         ? undefined
         : Math.max(1, Math.min(MAX_CONCURRENCY, Math.floor(args.concurrency)))

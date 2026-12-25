@@ -1197,7 +1197,26 @@ describe('tool-npm-safe plugin', () => {
       await expect(tool.execute({ key: 'bad key!' })).rejects.toThrow('Invalid setting key')
     })
 
-    it.each(['..', 'a@1.0.0', 'x'.repeat(215), '@scope/', 'repo/project', 'file:../x', 'bad\nname', ''])(
+    it('keeps selectors and order in batches while single-package and watch tools take bare names', async () => {
+      const batch = capturedTools.find(t => t.name === 'check_packages')
+      const exec = { signal: new AbortController().signal }
+      const names = ['a@1.0.0', '@team/b@^2', 'a@previous', 'a@>=2 <3']
+      await batch.execute({ names }, exec)
+      expect(engine.checkPackages.mock.calls[0][0]).toEqual(names)
+      for (const operation of ['watch_add', 'watch_remove', 'check_package']) {
+        const tool = capturedTools.find(t => t.name === operation)
+        await expect(tool.execute({ name: names[0] }, exec)).rejects.toThrow('npm package name')
+      }
+      for (const name of ['a@', 'a@@latest', 'bad_name@', 'a@1\n2', 'b@file:../x', 'a@npm:b', 'a@https://redacted.invalid/x', 'a@' + '1'.repeat(214)]) {
+        await expect(batch.execute({ names: ['a', name] }, exec)).rejects.toThrow('npm package name')
+      }
+      const single = capturedTools.find(t => t.name === 'check_package')
+      await expect(single.execute({ name: 'a', version: 'file:../x' }, exec)).rejects.toThrow('Invalid registry version')
+      expect(engine.checkPackage).not.toHaveBeenCalled()
+      expect(engine.checkPackages).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['..', 'x'.repeat(215), '@scope/', 'repo/project', 'file:../x', 'bad\nname', ''])(
       'refuses invalid registry identifiers before any network call (%s)', async name => {
         for (const operation of ['watch_add', 'watch_remove', 'check_package', 'check_packages']) {
           const tool = capturedTools.find(t => t.name === operation)
