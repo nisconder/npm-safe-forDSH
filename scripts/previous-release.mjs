@@ -6,18 +6,18 @@ import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { filenameFor, readEntries } from './core-archive.mjs'
 
-const version = '2.1.0'
+const version = '2.2.0'
 export const publishedBaseline = Object.freeze({
-  plugin: version, scanner: version, structuralControl: 'absent', installedFiles: 649,
+  plugin: version, scanner: version, structuralControl: 'filler-log 2', holdingControl: 'absent', installedFiles: 841,
 })
 const plugin = '@npm-safe/dsh-tool-npm-safe'
 const facade = '@npm-safe/core-dsh'
 const scanner = '@npm-safe/core'
 // npm dist.integrity pins. The input directory cannot supply its own expected checksums.
 const pins = {
-  [plugin]: 'sha512-ewcvQsgO49i5hyn1YKBOrbg1SELSaqQREE2lMwvWgHQjPXLhXXauG+m+fwaLWI2ke1SmAPpJXUWF2xtpfSYpiQ==',
-  [facade]: 'sha512-Qc106wsuLrhFoTTAS8Pf+Jp799Z5A9oqkP75gkxRJa37Vnf8te6hKxA6FEZOfb036MhaH2WXtMsoqVsWEhez3w==',
-  [scanner]: 'sha512-eUOTAm5TZvocyVZKKN+2MhUgqHhbpRC++VHwHzwi1iSIY9geiTUruBDmBd8qfN00V/EEqLr8Pw3dSfRiVJo69A==',
+  [plugin]: 'sha512-tWrRoWEtYLtUPT3+WbfeSsp2RakvYBxsEKR4cnhfgyE53tTiO0doYnI5Lg3q+r052HV1oQ8pHJe2o9Z9yWXMtQ==',
+  [facade]: 'sha512-SWz4avWaV9SUhyxH0fshtQUiCmpZlycf2sUHOxrVMXcp1DTKqQPlspOSfQsIn2wEU2CCfui81w9CLUZbJlowQQ==',
+  [scanner]: 'sha512-VsdvTdYyyiOPeOkuFnM46Z1rSSRGk9Y3VJE9A9HX/noRT743L9B/jfO6VPmZPuOc6meF8S2cBe3mS16Se51AVw==',
 }
 
 export function stagePreviousRelease(input, dest, release) {

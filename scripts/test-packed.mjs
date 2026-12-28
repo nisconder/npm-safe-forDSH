@@ -128,7 +128,7 @@ try {
     const base = join(scratch, 'baseline')
     mkdirSync(base)
     if (previous) {
-      assert.equal(plugin.version, '2.2.0', 'Expected the 2.2.0 adapter for the published upgrade test')
+      assert.equal(plugin.version, '2.3.0', 'Expected the 2.3.0 adapter for the published upgrade test')
       assert.equal(trial.source.version, plugin.version, 'Trial scanner and adapter releases must match')
       verifyPacks(scratch, undefined, staged)
       stagePreviousRelease(resolve(previous), base, release)

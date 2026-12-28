@@ -10,11 +10,12 @@ A [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness) plug
 
 ## Installation
 
-Install the plugin in the profile you will use. Version 2.2.0 pins
-`@npm-safe/core-dsh@2.2.0` and the published `@npm-safe/core@2.2.0`.
+Install the plugin in the profile you will use. Version 2.3.0 pins
+`@npm-safe/core-dsh@2.3.0` and `@npm-safe/core@2.3.0`. Use the following command once all three
+packages are on npm.
 
 ```bash
-dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.2.0 --allow-build=better-sqlite3
+dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.3.0 --allow-build=better-sqlite3
 dsh --profile web --dump-config
 ```
 

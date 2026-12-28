@@ -63,6 +63,20 @@ export async function verifyScannerControl(call) {
     assert.equal(result.value.level, 'safe')
   }
   console.log('DSH_STRUCTURAL_CONTROL ' + (enabled ? 'filler-log 2' : 'absent'))
+
+  // Both 2.2 and 2.3 flag the placeholder above. This independent metadata
+  // example must change across an upgrade even when the packument is cached.
+  const holding = 'security-holding-package'
+  const listed = rules.value.includes(holding + ' [enabled]')
+  const notice = await call('check_package', { name: 'fixture-holding', localFirst: true })
+  assert.equal(notice.isError, false, notice.error?.message)
+  assert.equal(notice.value.version, '0.0.1-security')
+  assert.equal(notice.value.deepScanStatus, 'complete')
+  assert.equal(notice.value.integrityVerified, true)
+  const hits = notice.value.findings.filter(row => row.ruleId === holding)
+  assert.equal(hits.length, listed ? 1 : 0)
+  assert.equal(notice.value.level, listed ? 'suspicious' : 'safe')
+  console.log('DSH_HOLDING_CONTROL ' + (hits.length ? 'present' : 'absent'))
 }
 
 export function createRegistry(root = process.cwd()) {
@@ -99,6 +113,9 @@ export function createRegistry(root = process.cwd()) {
       dependencies: { 'fixture-paper': '1.0.0', 'fixture-worker': '2.0.0' },
     },
     files: { 'index.js': 'console.info(' + JSON.stringify(filler) + ')', 'README.md': 'npm publish\n' + filler },
+  })
+  publish('fixture-holding', '0.0.1-security', {
+    manifest: { description: 'security holding package', repository: 'github:npm/security-holder' },
   })
   publish('fixture-gap', '1.0.0', { manifest: { scripts: { postinstall: 'node absent.cjs' } } })
   publish('fixture-corrupt', '1.0.0', { corrupt: true })

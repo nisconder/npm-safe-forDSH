@@ -25,20 +25,20 @@ npm 供应链安全工具。
 
 让 DSH 在安装前检查**具体版本**，并把命中的规则、源码位置、扫描覆盖范围和风险等级带回同一轮对话。插件由智能体按需调用。要强制拦截安装命令，还需在宿主或 CI 中执行自己的安装策略。
 
-**2.2.0 版**固定使用 `@npm-safe/core-dsh@2.2.0` 和 `@npm-safe/core@2.2.0`，内置 12 条元数据规则与 68 条内容规则。请在 DSH 组件来源中查看已安装的版本，用 `rules_list` 核对当前实例的规则。
+**2.3.0 版**固定使用 `@npm-safe/core-dsh@2.3.0` 和 `@npm-safe/core@2.3.0`，内置 13 条元数据规则与 74 条内容规则。请在 DSH 组件来源中查看已安装的版本，用 `rules_list` 核对当前实例的规则。
 
 比较不同版本时，把 `check_packages` 的 `names` 设为 `["lodash@4.17.20", "lodash@4.17.21", "@types/node@^24"]`。每行保留原始输入，解析成功后显示实际版本号。单包工具 `check_package` 仍然分开接收包名和版本。
 
-从公开发布的 2.1.0 可直接升级。若当前 profile 曾装过内嵌依赖的旧私有包，请先[移除旧包](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback)。
+升级和回退测试以公开发布的 2.2.0 为基线。若当前 profile 曾装过内嵌依赖的旧私有包，请先[移除旧包](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback)。
 
 ## 安装
 
 以下步骤使用 DSH `0.3.0-rc.4` 的 `web` 配置。插件要求 Node.js 24.9 以上，官方 CLI 的要求更高，使用 Node.js 24.22.3 可同时满足两者。先确认 `dsh --version` 和 `pnpm --version`。
 
-直接从 npm 安装插件，DSH 会自动解析同版本的适配层和扫描核心。
+2.3.0 正式发布后，可用下面的命令从 npm 安装插件，DSH 会自动解析同版本的适配层和扫描核心。发布前可用内嵌核心的 `-trial.` 私有包在独立配置中试用。
 
 ```bash
-dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.2.0 --allow-build=better-sqlite3
+dsh plugin --profile web add @npm-safe/dsh-tool-npm-safe@2.3.0 --allow-build=better-sqlite3
 dsh --profile web --dump-config
 ```
 
@@ -63,7 +63,7 @@ pnpm install --frozen-lockfile
 pnpm run gauntlet --rounds 2
 ```
 
-`gauntlet` 默认离线，校验核心和实际安装文件，执行编译、类型检查、单测、宿主测试与插件管理器测试。每一轮重新打包并逐字节比较。通过后在 `release-assets/adapters-2.2.0/` 生成两个常规包、一个 `-local.0` 候选包、`SHA512SUMS` 和 `gauntlet-report.json`。只需打包已有构建时用 `pnpm run pack:local`。
+`gauntlet` 默认离线，校验核心和实际安装文件，执行编译、类型检查、单测、宿主测试与插件管理器测试。每一轮重新打包并逐字节比较。通过后在 `release-assets/adapters-2.3.0/` 生成两个常规包、一个 `-local.0` 候选包、`SHA512SUMS` 和 `gauntlet-report.json`。只需打包已有构建时用 `pnpm run pack:local`。
 
 测试本地构建时，将安装命令中的 npm 包名与版本换成 `-local.0.tgz` 文件的路径。这个包内置适配层，仍需解析共享核心及其依赖。开发试用包建议使用独立的 profile。如需[升级和回退测试](docs/DSH-ACCEPTANCE.md#upgrade-and-rollback)，每次替换前先退出该 profile 的 DSH 进程。
 

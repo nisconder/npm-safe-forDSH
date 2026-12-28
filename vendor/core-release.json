@@ -1,7 +1,7 @@
 {
   "name": "@npm-safe/core",
-  "version": "2.2.0",
-  "filename": "npm-safe-core-2.2.0.tgz",
-  "integrity": "sha512-VsdvTdYyyiOPeOkuFnM46Z1rSSRGk9Y3VJE9A9HX/noRT743L9B/jfO6VPmZPuOc6meF8S2cBe3mS16Se51AVw==",
+  "version": "2.3.0",
+  "filename": "npm-safe-core-2.3.0.tgz",
+  "integrity": "sha512-0qmQQ2MMiSpHw1LmUR+zDcvt2piKvh764ha+30h9QbpE+29bTW5LoDYwDiSmDEOeuBnVtKoIhy338fsBPbrBKA==",
   "sourceRepository": "https://github.com/nisconder/npm-safe"
 }
