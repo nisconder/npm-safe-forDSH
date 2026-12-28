@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.0
+
+- Pin both adapters to `@npm-safe/core@2.3.0` with 13 metadata and 74
+  content rules. A corroborated security holding notice now prompts
+  review. Deep scans can identify packaged credentials without printing
+  their values and flag direct installation of bundled executables.
+- Verify upgrades from the three published 2.2.0 packages and rollback
+  on a shared profile. Recheck the holding notice and the existing
+  dependency-padding finding after each restart with cached metadata.
+
 ## 2.2.0 - 2026-12-25
 
 - Pin both adapters to the published 2.2.0 scanner with 12 metadata rules

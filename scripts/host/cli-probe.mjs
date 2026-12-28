@@ -56,7 +56,9 @@ async function run(ctx) {
       const start = registry.requests.length
       await verifyScannerControl(call)
       const requests = registry.requests.slice(start)
-      assert.equal(requests.includes('fixture-placeholder'), step === 'switch-0', 'Expected shared metadata cache')
+      for (const name of ['fixture-placeholder', 'fixture-holding']) {
+        assert.equal(requests.includes(name), step === 'switch-0', 'Expected shared metadata cache for ' + name)
+      }
       assert.deepEqual(registry.unexpected, [])
       console.log('DSH_SWITCH_PASSED ' + JSON.stringify({ step, requests }))
       return

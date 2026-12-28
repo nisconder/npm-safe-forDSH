@@ -28,7 +28,7 @@ if (args.help) {
     '  --web                serve an authenticated Web session on loopback only (requires --cli)',
     '  --candidate-cache D  install single packs in each host from a prepared offline cache',
     '  --trial-core FILE    also stage and install a private scanner trial on all hosts (requires --candidate-cache)',
-    '  --previous-packs D   also round-trip the pinned npm 2.1.0 archives (requires --cli and --trial-core)',
+    '  --previous-packs D   also round-trip the pinned npm 2.2.0 archives (requires --cli and --trial-core)',
     '  --live-registry      explicitly fetch is-number@7.0.0 in the CLI (requires --cli)',
     'All host paths must contain node_modules. No host is downloaded or installed.',
   ].join('\n'))
@@ -81,7 +81,7 @@ if (args.cli && trialPath) {
 }
 
 // The regular baseline uses this round's adapter with the pinned scanner.
-// The published baseline uses all three original, integrity-pinned 2.1.0 packages.
+// The published baseline uses all three original, integrity-pinned 2.2.0 packages.
 function upgradeSummary(output, round, published) {
   const cli = stages.find(row => row.stage === 'cli' && row.round === round)
   const trial = stages.find(row => row.stage === 'cli-trial' && row.round === round)
@@ -97,6 +97,7 @@ function upgradeSummary(output, round, published) {
     assert.equal(step.step, 'switch-' + index)
     assert.equal(step.version, expected.plugin)
     assert.equal(step.control, expected.structuralControl, 'Cached result differs from a clean installation')
+    assert.equal(step.holdingControl, expected.holdingControl, 'Cached holding notice differs from a clean installation')
     assert.equal(files[index], expected.installedFiles)
     step.installedFiles = files[index]
     step.scanner = expected.scanner
@@ -135,8 +136,14 @@ function run(stage, argv, round) {
     assert.ok(record.cordis, 'Missing Cordis version')
     record.structuralControl = result.stdout.match(/^DSH_STRUCTURAL_CONTROL (absent|filler-log 2)/m)?.[1]
     assert.ok(record.structuralControl, 'Missing scanner comparison')
+    record.holdingControl = result.stdout.match(/^DSH_HOLDING_CONTROL (absent|present)/m)?.[1]
+    assert.ok(record.holdingControl, 'Missing holding notice comparison')
+    if (record.scanner === '2.3.0') assert.equal(record.holdingControl, 'present')
     const previous = stages.find(row => row.round && row.scanner === record.scanner)
-    if (previous) assert.equal(record.structuralControl, previous.structuralControl, 'Inconsistent control across hosts')
+    if (previous) {
+      assert.equal(record.structuralControl, previous.structuralControl, 'Inconsistent control across hosts')
+      assert.equal(record.holdingControl, previous.holdingControl, 'Inconsistent holding notice across hosts')
+    }
     if (args['candidate-cache']) {
       const match = result.stdout.match(/^Verified (\d+) installed candidate files/m)
       assert.ok(Number(match?.[1]) > 0, 'No package-level file verification')

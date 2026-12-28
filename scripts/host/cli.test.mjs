@@ -132,13 +132,18 @@ if (upgrade) test('DSH replaces the plugin twice and preserves a profile across 
     assert.equal(evidence.step, step)
     const control = output.match(/^DSH_STRUCTURAL_CONTROL (absent|filler-log 2)/m)?.[1]
     assert.ok(control)
-    observed.push(control)
+    const holdingControl = output.match(/^DSH_HOLDING_CONTROL (absent|present)/m)?.[1]
+    assert.ok(holdingControl)
+    observed.push({ control, holdingControl })
     assert.ok(existsSync(db))
-    console.log('DSH_SWITCH ' + JSON.stringify({ ...evidence, version, control, setting: 'persisted', watch: 'fixture-paper' }))
+    console.log('DSH_SWITCH ' + JSON.stringify({ ...evidence, version, control, holdingControl, setting: 'persisted', watch: 'fixture-paper' }))
     writeFileSync(patch, original)
   }
-  if (previous.published) assert.deepEqual(observed, ['absent', 'filler-log 2', 'absent'])
-  else assert.equal(observed[0], observed[2])
+  assert.deepEqual(observed[0], observed[2])
+  if (previous.published) {
+    assert.deepEqual(observed.map(row => row.control), ['filler-log 2', 'filler-log 2', 'filler-log 2'])
+    assert.deepEqual(observed.map(row => row.holdingControl), ['absent', 'present', 'absent'])
+  }
   dsh('plugin', '--profile', profile, 'remove', name)
   assert.equal(config(), before)
   assert.ok(!existsSync(join(dir, 'node_modules', name, 'package.json')))
@@ -158,6 +163,9 @@ if (!upgrade) test('the real CLI selects the packed layer, dispatches through th
   assert.match(output, /DSH_NATIVE_SCAN_PASSED/)
   assert.match(output, /DSH_STRUCTURAL_CONTROL (filler-log 2|absent)/)
   console.log(output.split('\n').find(line => line.includes('DSH_STRUCTURAL_CONTROL')))
+  const holding = output.match(/^DSH_HOLDING_CONTROL (absent|present)/m)
+  assert.ok(holding)
+  console.log(holding[0])
   if (process.env.TEST_LIVE_REGISTRY) {
     assert.match(output, /LIVE_PACKAGE is-number@7\.0\.0 complete verified/)
     console.log(output.split('\n').find(line => line.includes('LIVE_PACKAGE')))
