@@ -12,6 +12,8 @@ Thanks for helping make npm installs safer for DeepSeek Harness users.
 
 ## Development
 
+Run `pnpm run lint` to check that the three runtime DSH peer ranges match the advertised host range. Cordis and the development fixtures keep independent versions. The gauntlet runs the same check before building. Test host compatibility separately with the actual release candidate.
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm run gauntlet

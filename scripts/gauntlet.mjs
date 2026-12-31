@@ -199,6 +199,7 @@ function verifiedArchives(dir, count) {
 }
 
 try {
+  run('DSH compatibility declarations', ['--test', 'scripts/lint-host.mjs'])
   run('pin, build, types and unit tests', ['scripts/use-core-tarball.mjs', '--verify'])
   run('archive guardrails', ['--test', 'scripts/core-archive.test.mjs', 'scripts/installed-candidate.test.mjs'])
   run('facade', ['scripts/smoke-facade.mjs'])
